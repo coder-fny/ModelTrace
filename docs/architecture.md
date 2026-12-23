@@ -23,8 +23,14 @@ flowchart TD
 
 1. [auto_trace.py](../model_trace/auto_trace.py) 读取模型声明。[trace.py](../model_trace/trace.py) 用 EngineArgs 和 get_model_architecture 解析实际类。注册表可能返回 Transformers 通用类，检查 coverage.json 的 resolved。
 2. 单进程 Gloo 初始化真实 world size 1，TP 和 PP 都为 1。对每组 tokens 和 EP，在 FakeTensorMode 中构建模型。每条序列只解码一个新 token，position 设为 context。没有真实 Attention Metadata、KV 分配、调度、采样或 logits。
-3. 外部 vllm_trace.adapter.capture_forward 返回 FX 节点。根据输入、输出、权重、依赖和来源标记计算静态指标。另一次独立 Forward 用 Profiler 捕获作用域和算子。两种结果粒度不同，不能按序号配对。
+3. 内置 [capture_forward](../model_trace/capture.py) 返回 FX 节点。根据输入、输出、权重、依赖和来源标记计算静态指标。另一次独立 Forward 用 Profiler 捕获作用域和算子。两种结果粒度不同，不能按序号配对。
 4. [timeline.py](../model_trace/timeline.py) 过滤辅助操作和嵌套调用。每条轨道从零开始，静态作用域宽度表示其中保留的算子数量。
+
+## FX 捕获
+
+使用 make_fx 的 fake 模式执行一次双输入 Forward。接口保留原始算子异常，以便 Adaptation 检查并重试。inputs 按出现顺序记录位置参数和关键字参数中的 FX 引用，包括重复使用同一张量的情况。output 保存 Shape 和原有 dtype，多输出节点保留嵌套结构，图末尾的 output 节点通过 inputs 引用返回值。
+
+weights 根据参数对象和共享存储跟踪视图。deps 包含直接输入和已知的最近写入节点。对于显式声明可写参数的算子，捕获器按底层存储保守处理，可能为互不重叠的切片添加额外依赖。未在 Schema 中声明的副作用无法可靠识别。origin、序号与工作量由调用方和报告模块补充。
 
 ## EP 与估算
 

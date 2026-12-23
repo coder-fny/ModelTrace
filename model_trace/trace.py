@@ -1,13 +1,13 @@
 """Offline CPU trace of a vLLM forward, with optional logical EP."""
 import argparse
 import json
-import sys
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 
+from model_trace.capture import capture_forward
 from model_trace.timeline import write_trace
 from model_trace.routing import routing
 from model_trace.report import analyze, render
@@ -15,10 +15,6 @@ import torch
 from torch._subclasses.fake_tensor import FakeTensorMode
 
 HERE = Path(__file__).resolve().parents[1]
-adapter_dir = HERE.parent / "vllm-cpu-shape-probe/vllm-trace-adapter"
-if adapter_dir.is_dir():
-    sys.path.insert(0, str(adapter_dir))
-from vllm_trace.adapter import capture_forward
 
 
 # Meta-only operators have no numerical fallback.

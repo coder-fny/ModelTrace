@@ -4,7 +4,7 @@
 
 历史样例使用 WSL Ubuntu、Python 3.12、PyTorch 2.14.0+cpu 和 CPU vLLM 0.34.1rc1.dev353+g94e09ea83。项目调用框架私有接口，升级后需要重新验证。建议在已有兼容环境执行 `python -m pip install -e .`，避免改动已有框架版本。
 
-外部适配器需要提供 `vllm_trace.adapter.capture_forward`，DeepSeek FP8 初始化还需要 `vllm_trace.fp8.ShapeKernel`。源码模式自动查找同级仓库 `../vllm-cpu-shape-probe/vllm-trace-adapter`，其他位置可将包含 vllm_trace 的目录加入 PYTHONPATH。准备好后检查导入。
+使用内置 model_trace.capture 只需要 PyTorch。普通 vLLM 路径无需安装 vllm_trace。DeepSeek V4.1 的 CPU 初始化仍引用 vllm_trace.fp8.ShapeKernel，如需此路径，请单独安装该模块或将其父目录加入 PYTHONPATH。以下命令检查 vLLM 环境。
 
 ```bash
 python -c 'from model_trace.trace import capture_forward; import torch, vllm; print(torch.__version__, vllm.__version__)'

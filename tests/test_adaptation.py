@@ -6,7 +6,7 @@ from pathlib import Path
 
 import torch
 from torch._subclasses.fake_tensor import FakeTensorMode
-from torch.fx.experimental.proxy_tensor import make_fx
+from model_trace.capture import capture_forward
 
 from model_trace.adaptation import Adaptation, validate
 
@@ -30,7 +30,7 @@ def capture():
     with FakeTensorMode(allow_fallback_kernels=False):
         x = torch.empty(16, 32)
         w = torch.empty(32, 8)
-        return make_fx(lambda x, w: activation(projection(x, w)), tracing_mode="fake")(x, w)
+        return capture_forward(lambda x, w: activation(projection(x, w)), x, w)
 
 
 class TestAdapt(unittest.TestCase):
@@ -45,7 +45,7 @@ class TestAdapt(unittest.TestCase):
                 graph = session.execute(capture)
                 self.assertEqual(len(session.history), 2)
                 self.assertTrue(all(e["cached"] == bool(rules) for e in session.history))
-                self.assertEqual(list(graph.graph.nodes)[-2].meta["val"].shape, (16, 8))
+                self.assertEqual(graph[-2]["output"]["shape"], [16, 8])
                 self.assertTrue(all(e["status"] == "forward_passed" for e in session.history))
             self.assertIsNone(activation._abstract_fn)
             self.assertIsNone(projection._abstract_fn)

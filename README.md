@@ -24,9 +24,21 @@ model-trace --help
 python -m unittest discover -s tests -v
 ```
 
-## 生成新模型报告
+## 仅用 PyTorch 捕获算子图
 
-需要另行准备 CPU 版 vLLM 和外部包 `vllm_trace`。本仓库不包含该适配器。详见[环境与依赖](docs/usage.md#环境与依赖)。
+安装上面的测试依赖后，在仓库根目录运行 `python -m examples.capture`。示例使用嵌入层、两层线性投影和残差连接，输出 `outputs/tiny/execution_graph.json` 和 `outputs/tiny/graph.html`。重复运行会覆盖这两个文件。
+
+可以直接调用 [capture_forward](model_trace/capture.py)。传入接受两个位置参数的模型和张量，返回可序列化的 FX 节点列表。
+
+```python
+from model_trace.capture import capture_forward
+
+nodes = capture_forward(model, ids, pos)
+```
+
+## 生成 vLLM 模型报告
+
+需要另行准备 CPU 版 vLLM。普通抓图已内置，DeepSeek V4.1 的 FP8 初始化仍需外部 ShapeKernel。详见[环境与依赖](docs/usage.md#环境与依赖)。
 
 ```bash
 export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1
