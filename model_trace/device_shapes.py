@@ -51,7 +51,7 @@ def symbolic(task, batch):
 
 
 def project(shapes, batch):
-    return [[int(x[:-1] or 1) * batch if isinstance(x, str) else x for x in shape]
+    return [[batch+1 if x == "B+1" else int(x[:-1] or 1) * batch if isinstance(x, str) else x for x in shape]
             for shape in shapes]
 
 
@@ -64,6 +64,28 @@ def flash_shapes(node, batch):
     inputs = [e["tensor"]["shape"].copy() for e in node["inputs"]]
     out = node["output"]
     outputs = [v["shape"].copy() for v in (out if isinstance(out, list) else [out]) if v]
+    if name in ("npu_sparse_flash_mla", "npu_quant_lightning_indexer_v3",
+                "pool", "npu_scatter_nd_update_sk", "inplace_partial_rotary_mul",
+                "quantize_query", "sort_indices", "npu_dynamic_quant", "mul", "_to_copy", "neg"):
+        # Paged planes have pages-per-request * B rows. Plans and sinks are fixed.
+        end = {"npu_sparse_flash_mla": -2, "npu_quant_lightning_indexer_v3": -1}.get(name)
+        for i, shape in enumerate(inputs[:end]):
+            if name == "pool" and i == 3:
+                shape[1] = "B"
+            elif name == "pool" and i == 2:
+                shape[0] = "B+1"
+            elif len(shape) == 1 and shape[0] == batch+1:
+                shape[0] = "B+1"
+            elif shape and shape[0] and shape[0] % batch == 0:
+                shape[0] = "B" if shape[0] == batch else f"{shape[0]//batch}B"
+        for shape in outputs:
+            if shape and shape[0] == batch:
+                shape[0] = "B"
+        if name == "pool":
+            outputs = [inputs[2], inputs[4]]
+        elif name in ("npu_scatter_nd_update_sk", "inplace_partial_rotary_mul"):
+            outputs = inputs[:1]
+        return dict(inputs=inputs, outputs=outputs)
     axis = int(name in ("npu_hc_post", "mean"))
     out_axis = int(name == "npu_hc_post")
     if name in ("npu_hc_post", "add"):
@@ -88,6 +110,8 @@ def device_case(case):
     for i, t in enumerate(case["tasks"]):
         node = case["nodes"][t["parent"]] if t["parent"] is not None else {}
         name = t["name"]
+        if case.get("sparse") and name in ("EVENT WAIT", "EVENT RECORD"):
+            continue
         label = name.removeprefix("aclnn").split("_")[0] or name
         if "Matmul" in name or "Addmm" in name:
             label = next((k for k in ("qkv", "o_proj", "gate_up", "down")
@@ -97,13 +121,24 @@ def device_case(case):
             rule = flash_shapes(node, case["tokens"])
             if "Matmul" in name and node.get("weights"):
                 label = node["weights"][0].split(".")[-1]
-        tasks.append(dict(index=i, name=name, label=label, stream=t["stream"], kind=t["kind"],
+        if case.get("sparse") and node:
+            op = node["op"].split(".")[1]
+            label = {"pool": "C2 Pool", "npu_quant_lightning_indexer_v3": "Indexer",
+                     "quantize_query": "Q Quant", "sort_indices": "Idx Sort",
+                     "inplace_partial_rotary_mul": "RoPE", "npu_scatter_nd_update_sk": "KV Write",
+                     "npu_dynamic_quant": "K Quant"}.get(op, label)
+            if op == "npu_sparse_flash_mla":
+                sizes = len(node["inputs"])
+                label = "SWA" if sizes == 7 else "MLA C2" if sizes == 12 else "MLA C1"
+            if label == "weight":
+                label = node["weights"][0].split(".")[-2]
+        tasks.append(dict(index=len(tasks), name=name, label=label, stream=t["stream"], kind=t["kind"],
                           layer=node.get("layer", "NPU"), inputs=t["inputs"],
                           copy="COPY" in name.upper() or "MEMCPY" in name.upper(),
                           rule=rule))
     return dict(model=case.get("model"), device=case.get("device"), tokens=case.get("tokens", 1),
                 context=case.get("context"), dtype=case.get("dtype", "FP16"),
-                flash=case.get("flash_ep64", False), tasks=tasks)
+                flash=case.get("flash_ep64", False), sparse=case.get("sparse", False), tasks=tasks)
 
 
 def device_trace(case):

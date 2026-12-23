@@ -1,5 +1,6 @@
 """Join host annotations with CANN streams using profiler flow IDs."""
 from decimal import Decimal
+from bisect import bisect_right
 from pathlib import Path
 import json
 
@@ -37,18 +38,40 @@ def summarize(data, trace):
               for node in nodes]
     launches = [e for e in events if e.get("cat") == "cpu_op" and e["ph"] == "X"
                 and e.get("args", {}).get("Input Dims")]
+    def intervals(items):
+        groups = {}
+        for ident, event in items:
+            groups.setdefault((event["pid"], event["tid"]), []).append(
+                (offset(event), event["dur"], ident))
+        result = {}
+        for key_, rows in groups.items():
+            rows.sort()
+            ends = []
+            for start, duration, ident in rows:
+                ends.append(max(ends[-1] if ends else float("-inf"), start+duration))
+            result[key_] = (rows, ends)
+        return result
+
+    def enclosing(index, event):
+        rows, ends = index.get((event["pid"], event["tid"]), ([], []))
+        t = offset(event)
+        i = bisect_right(rows, (t, float("inf"))) - 1
+        while i >= 0 and ends[i] >= t:
+            start, duration, ident = rows[i]
+            if start+duration >= t:
+                yield ident
+            i -= 1
+
+    cpu = intervals(enumerate(launches))
+    markers = intervals(host.items())
     tasks = []
     for e in sorted(kernels, key=offset):
         src = sources.get(key(e))
         parent = None
         launch = {}
         if src:
-            candidates = (h for h in launches if h["pid"] == src["pid"] and h["tid"] == src["tid"]
-                          and 0 <= offset(src) - offset(h) <= h["dur"])
-            launch = min(candidates, key=lambda h: h["dur"], default={})
-            parent = next((i for i, h in host.items()
-                           if src["tid"] == h["tid"] and src["pid"] == h["pid"]
-                           and 0 <= offset(src) - offset(h) <= h["dur"]), None)
+            launch = min((launches[i] for i in enclosing(cpu, src)), key=lambda h: h["dur"], default={})
+            parent = next(enclosing(markers, src), None)
         tasks.append(dict(name=e["name"], launch=launch.get("name"), inputs=launch_inputs(launch), ts=offset(e), dur=e["dur"],
                           stream=e["tid"], kind=e["args"]["Task Type"], parent=parent))
     return dict(data, nodes=blocks, tasks=tasks)

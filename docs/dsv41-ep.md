@@ -44,3 +44,18 @@ op-model cases outputs/flash40/b4/execution_graph.json --version 2 -o outputs/fl
 - 直接调用镜像的 DeepseekV41DecoderLayer.forward，手动初始化所需组件。mHC Pre/Post、RMSNorm、Q/O 投影、Gate、TopK、GMM、SwiGLU 和共享专家在 A2 执行。输入为随机残差流，输出为 [B,4,5120]。参考检查比较同一局部模型开关采集时的输出，不能验证原模型精度。
 - 使用仓库重建的 Flash 尺寸。Q 直接传给输出投影，未执行稀疏注意力、KV、压缩、Engram、Embedding 和输出头。Context 128 仅为位置参数。TopK 不驱动路由，采用本地输入重复 6 次和均值合并模拟 EP64 Rank 0，未进行跨卡通信。图中标注 partial_text_proxy。
 - Trace View 只展示实际设备任务。Shape 取自同次采集的外层调用，TopK 等算子可对应多条设备任务。GMM 的 NPU 权重视图是 GKN，包含转置后的 stride。选择采集批量可切换实测基准，输入 Batch 可推导 1 到 64 的逻辑 Shape。EP 固定为 64。
+
+## Ascend 原生稀疏注意力回放
+
+在上节相同环境中增加 `--sparse`。默认 Context 129，要求奇数位置以完成 C2 的第二个 token。以下命令分别验证批量变化与真正的 TopK 截断。
+
+```bash
+python3 -m model_trace.flash_ascend --sparse --depth 40 --tokens 4 1 64 --output outputs/sparse
+python3 -m model_trace.flash_ascend --sparse --depth 40 --tokens 1 --context 1153 --output outputs/long
+python3 -m model_trace.trace_view outputs/sparse/b{4,1,64} outputs/long/b1 --output outputs/TraceView.html
+op-model cases outputs/sparse/b4/execution_graph.json -o outputs/sparse/b4/cases.json
+```
+
+- 模型已能运行时可复用 DispatchRecorder、执行图 v1 和设备任务关联。未部署完整模型的单卡回放需要适配模型输入、并行边界和缓存规划。此入口沿用 Ascend Decoder 的 forward，手动组装投影和缓存，调用 AscendDSAV41Impl 的预处理、缓存更新和稀疏注意力方法，以及原生 Indexer 和 Compressor。为让 TorchDispatch 记录直接启动的 Triton 内核，flash_trace 封装了查询量化、索引排序和 C2 池化，保留原始实现及写入声明。
+- 采用仓库的压缩序列，2 层 SWA、18 层 C2、20 层 C1。每层独立生成缓存和索引，未还原真实跨层共享与候选过滤。测试参数为滑窗 128、页长 128、Index 32 头 × 128 维、TopK 512、RoPE 64 维且基数 10000。使用合成历史 KV、随机权重与 C2 前序状态，按单步 Decode 准备设备元数据。未加载模型权重，未执行完整 Prefill、Engram 或真实 EP 通信。
+- 每次采集前清零当前槽位，检查原始和压缩 KV、索引 K 与量化比例、C2 环形状态的实际更新。C2 环形页 0 保留。检查索引有序、去重、有效长度及填充，并与未开启采集的回放逐元素比对。图中只计设备计算与拷贝，去除 EVENT RECORD 和 EVENT WAIT。Shape 对应外层算子，可能有多个任务对应一次调用。

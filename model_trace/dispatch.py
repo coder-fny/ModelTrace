@@ -54,6 +54,9 @@ class DispatchRecorder(TorchDispatchMode):
 
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
         kwargs = kwargs or {}
+        # Profiler scopes carry opaque handles, not model data or device work.
+        if str(func).startswith("profiler._record_function_"):
+            return func(*args, **kwargs)
         index = len(self.records)
         name = f"op{index}"
         op = str(func)

@@ -117,6 +117,19 @@ class AscendTests(unittest.TestCase):
                     output=dict(shape=[1, 4, 4, 5120]))
         self.assertEqual(flash_shapes(post, 4)["outputs"], [[1, "B", 4, 5120]])
 
+    def test_sparse_cache_axes(self):
+        from model_trace.device_shapes import flash_shapes, project
+        def node(op, shapes):
+            return dict(op=op, inputs=[dict(tensor=dict(shape=s)) for s in shapes], output=None)
+        ring = node("flash_trace.pool.default", [[4,512], [4,512], [5,32,1024], [5,4], [4,512]])
+        rule = flash_shapes(ring, 4)
+        self.assertEqual(project(rule["outputs"], 64), [[65,32,1024], [64,512]])
+        self.assertEqual(project(rule["inputs"], 1)[3], [5,1])
+        mla = node("_C_ascend.npu_sparse_flash_mla.default",
+                   [[64,64,512], [128,128,1,512], [64,2], [65], [64], [64], [1024]])
+        self.assertEqual(project(flash_shapes(mla, 64)["inputs"], 4),
+                         [[4,64,512], [8,128,1,512], [4,2], [5], [4], [64], [1024]])
+
     def test_device_only(self):
         from model_trace.device_shapes import device_trace
         trace = device_trace(dict(tokens=4, tasks=[dict(name=name) for name in ("A", "B")]))
