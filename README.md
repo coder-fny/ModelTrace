@@ -6,6 +6,16 @@
 
 [架构与实现](docs/architecture.md) · [运行指南](docs/usage.md) · [Qwen EP 样例](tests/fixtures/runs/qwen-ep/) · [贡献指南](CONTRIBUTING.md)
 
+## 昇腾 A2 实机捕获
+
+[原生 Forward 与交互式 Trace View](docs/ascend.md) 支持在装有 vLLM Ascend 的 A2 环境中执行两层 Qwen2 Decode，采集主机调用和设备任务。此入口实际使用 NPU。
+
+```bash
+python3 -m model_trace.ascend --tokens 4 --context 128 --output outputs/a2
+```
+
+打开 `outputs/a2/trace_view.html` 查看时间轴。下文的快速开始适用于 CPU 静态分析。
+
 ## 快速开始
 
 使用 Python 3.12，在仓库根目录执行。离线分析测试仅依赖标准库。

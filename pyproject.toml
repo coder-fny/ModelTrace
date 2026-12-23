@@ -17,3 +17,6 @@ packages = ["model_trace"]
 
 [project.optional-dependencies]
 test = ["torch>=2.14", "numpy"]
+
+[tool.setuptools.package-data]
+model_trace = ["trace_view.html"]
