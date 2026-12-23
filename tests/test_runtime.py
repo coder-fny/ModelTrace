@@ -35,7 +35,9 @@ class RuntimeTests(unittest.TestCase):
                       parent=0, launch=None, inputs=[]) for ts,stream in [(5,2),(6,3)]]
         case = device_case(dict(nodes=[node], tasks=tasks, tokens=4, topk=8))
         a,b = [t for t in profile([case])["traceEvents"] if t["ph"]=="X"]
-        self.assertEqual((a["ts"], b["ts"], b["dur"]), (0,1,3.25))
-        self.assertNotEqual(a["tid"], b["tid"])
+        self.assertEqual((a["ts"], b["ts"], b["dur"]), (0,1,1))
+        self.assertEqual(a["tid"], b["tid"])
+        self.assertEqual(a["name"], "GMM")
+        self.assertNotEqual(a["args"]["stream"], b["args"]["stream"])
         self.assertEqual(a["args"]["inputs"], "[8*bs, 256] [4, 256, 128] [4]")
         self.assertEqual(a["args"]["outputs_actual"], "[32, 128]")

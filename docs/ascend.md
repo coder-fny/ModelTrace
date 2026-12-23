@@ -15,7 +15,7 @@ python3 -m model_trace.ascend --model demo-qwen2 --tokens 4 --context 128 --outp
 
 ## 从模型配置生成 Chrome 设备时间轴
 
-在已安装 vLLM Ascend 及自定义算子的 A2 环境执行。默认输出单个 `trace_view.json`。在 `chrome://tracing` 点 Load，选择文件。点击设备事件，`inputs`、`outputs` 显示按本地批量 bs 表示的逻辑 Shape，`inputs_actual`、`outputs_actual` 显示采集批量对应值。时间来自 CANN 的真实设备任务，按 Stream 分轨，包含采集开销影响。多次独立采集各自对齐首个任务，不能据此判断不同进程间的并发。
+在已安装 vLLM Ascend 及自定义算子的 A2 环境执行。默认输出单个 `trace_view.json`。在 `chrome://tracing` 点 Load，选择文件。按层分轨，层内设备任务按启动顺序等宽紧排。横轴只表示顺序，不能读作耗时。点击算子，在 Details 的 Args 中查看带 bs 的逻辑 Shape（inputs、outputs）及本次采集值（inputs_actual、outputs_actual）。bs 为本地批量。stream 保留原始流编号，order 表示本次采集中的全局任务顺序。
 
 ```bash
 python3 -m model_trace.native --model demo-qwen2 --parallel examples/single.json

@@ -1,4 +1,4 @@
-"""Chrome Trace Event export. Times are in microseconds, one process per capture."""
+"""Chrome Trace Event export. One equal-width step per NPU task, one track per layer."""
 import json
 from pathlib import Path
 from model_trace.device_shapes import project
@@ -21,35 +21,41 @@ def profile(cases):
     for pid, case in enumerate(cases, 1):
         tasks = case["tasks"]
         batch = case["tokens"]
-        origin = min(t["ts"] for t in tasks)
         parallel = case.get("parallel", {})
         title = f'{case.get("model")} | bs={batch} | ctx={case.get("context")}'
         if parallel:
             title += " | " + " ".join(f"{k.upper()}={v}" for k,v in parallel.items())
         events.append(dict(ph="M", pid=pid, tid=0, name="process_name", args=dict(name=title)))
-        streams = {}
-        for task in tasks:
+        tracks = {}
+        positions = {}
+        for order, task in enumerate(tasks):
             stream = task["stream"]
-            if stream not in streams:
-                tid = streams[stream] = len(streams)+1
+            layer = task["layer"]
+            if layer not in tracks:
+                tid = tracks[layer] = len(tracks)+1
+                positions[layer] = 0
                 events.append(dict(ph="M", pid=pid, tid=tid, name="thread_name",
-                                   args=dict(name=f"NPU Stream {stream}")))
+                                   args=dict(name=layer)))
+                events.append(dict(ph="M", pid=pid, tid=tid, name="thread_sort_index",
+                                   args=dict(sort_index=tid)))
             rule = task["rule"]
-            args = dict(bs=batch, layer=task["layer"], kernel=task["name"],
+            args = dict(bs=batch, order=order, layer=task["layer"], kernel=task["name"],
                         operator=task["op"], stream=stream, dispatch_id=task["dispatch_id"],
                         context=case.get("context"), **parallel)
             if rule:
+                args = dict(inputs=shapes(rule["inputs"]), outputs=shapes(rule["outputs"]), **args)
                 for field in ("inputs", "outputs"):
-                    args[field] = shapes(rule[field])
                     args[field+"_actual"] = shapes(project(rule[field], batch))
             else:
                 args.update(inputs_actual=shapes(task["inputs"]), shape_status="unresolved")
-            name = f'{task["layer"]} / {task["label"]} · {task["name"]}'
-            events.append(dict(ph="X", pid=pid, tid=streams[stream], cat="NPU",
-                               name=name, ts=round(task["ts"]-origin, 6),
-                               dur=task["dur"], args=args))
+            name = task["label"]
+            if task["op"] == "npu.npu_grouped_matmul.default":
+                name = {"up": "GMM Up", "down": "GMM Down"}.get(name, "GMM")
+            events.append(dict(ph="X", pid=pid, tid=tracks[layer], cat="NPU",
+                               name=name, ts=positions[layer], dur=1, args=args))
+            positions[layer] += 1
     return dict(traceEvents=events, displayTimeUnit="ms",
-                timing="Measured device tasks in us. Independent captures aligned to their first task.")
+                timing="Ordinal only. One step per NPU task within each layer. No measured latency.")
 
 
 def write(output, cases):
