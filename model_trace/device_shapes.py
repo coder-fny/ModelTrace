@@ -169,7 +169,7 @@ def runner_shapes(node, batch, topk):
 
 
 def device_case(case):
-    from model_trace.modules import module_roles
+    from model_trace.modules import module_roles, scoped_role
     roles = module_roles(case["nodes"], case.get("topk", 1) > 1)
     tasks = []
     for i, t in enumerate(case["tasks"]):
@@ -206,9 +206,11 @@ def device_case(case):
                 label = "SWA" if sizes == 7 else "MLA C2" if sizes == 12 else "MLA C1"
             if label == "weight":
                 label = node["weights"][0].split(".")[-2]
+        scope = t.get("scope", {})
+        role = scoped_role(scope, name, roles.get(t["parent"]), case.get("topk", 1) > 1)
         tasks.append(dict(index=len(tasks), name=name, ts=t["ts"], dur=t["dur"],
-                          dispatch_id=t["parent"], module=roles.get(t["parent"], "Other"), op=node.get("op"), label=label, stream=t["stream"], kind=t["kind"],
-                          layer=node.get("layer", "NPU"), inputs=t["inputs"],
+                          dispatch_id=t["parent"], module=role, scope=scope, op=node.get("op"), label=label, stream=t["stream"], kind=t["kind"],
+                          layer=scope.get("MTLayer", node.get("layer", "NPU")), inputs=t["inputs"],
                           copy="COPY" in name.upper() or "MEMCPY" in name.upper(),
                           rule=rule))
     return dict(model=case.get("model"), virtual_ep=case.get("virtual_ep", False), parallel=case.get("parallel", {}), device=case.get("device"), tokens=case.get("tokens", 1),

@@ -32,15 +32,26 @@ class DispatchRecorder(TorchDispatchMode):
         self.modules = []
 
     @contextmanager
-    def layers(self, layers):
+    def layers(self, layers, *, scopes=False):
         indices = {layer: i for i, layer in enumerate(layers)}
+
+        active = []
 
         def enter(module, path):
             self.modules.append(path)
             if module in indices:
                 self.layer = f"Layer {indices[module]}"
 
+            if scopes:
+                frame = ExitStack()
+                active.append(frame)
+                if module in indices:
+                    frame.enter_context(torch.profiler.record_function("MTLayer/" + self.layer))
+                frame.enter_context(torch.profiler.record_function("MTModule/" + path))
+
         def leave(module, args, output):
+            if scopes:
+                active.pop().close()
             self.modules.pop()
             if module in indices:
                 self.layer = "Output"

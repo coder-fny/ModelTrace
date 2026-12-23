@@ -50,6 +50,29 @@ def check(directory):
         indexer = [n["layer"] for n in run["nodes"]
                    if n["op"].endswith(".npu_quant_lightning_indexer_v3.default")]
         assert indexer == [2, 8, 14, 20, 24, 28, 32, 36], indexer
+        if any("scope" in e["args"] for e in ops):
+            layer_spans = [e["name"] for e in events if e.get("cat") == "Layer"
+                           and e["name"].startswith("Layer ")]
+            assert layer_spans == [f"Layer {i}" for i in range(depth)]
+            roles = {"_quantize_indexer_query_kernel": "Indexer",
+                     "_prepare_indexer_indices_kernel": "Indexer",
+                     "_pool_kernel": "Compressor",
+                     "_cache_update_kernel": "Compressor"}
+            hits = {name: [] for name in roles}
+            for e in ops:
+                a = e["args"]
+                name = a["kernel"]
+                if name not in roles:
+                    continue
+                scope = a["scope"]
+                assert scope["MTLayer"] == a["layer"]
+                assert scope["MTModule"].endswith(".self_attn")
+                assert scope["MTTriton"].endswith("." + name)
+                assert a["module"] == roles[name]
+                hits[name].append(a["layer"])
+            for name, role in roles.items():
+                expected = indexer if role == "Indexer" else [2, 8, 14]
+                assert hits[name] == [f"Layer {i}" for i in expected], hits
         for op, count in (("npu_sparse_flash_mla", 1), ("npu_grouped_matmul", 2)):
             hits = Counter(n["layer"] for n in run["nodes"] if f".{op}." in n["op"])
             assert hits == Counter({i: count for i in range(depth)}), hits

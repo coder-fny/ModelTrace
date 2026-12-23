@@ -1,6 +1,7 @@
 """Run one physical vLLM Ascend worker with a logical expert group."""
 import json
 import tempfile
+from time import perf_counter
 from pathlib import Path
 from dataclasses import replace
 from unittest.mock import patch
@@ -41,6 +42,8 @@ def virtual_ep(p, route):
 
 
 def run(args):
+    args.times = {}
+    args.last = perf_counter()
     # Observe registrations before importing the platform plugin. Use the
     # registered eager callable for composite forwards, never a copied model.
     from torch.library import Library
@@ -56,6 +59,12 @@ def run(args):
 
     with patch.object(Library, "impl", register):
         _run(args, delegates)
+
+
+def checkpoint(args, phase):
+    now = perf_counter()
+    args.times[phase] = round(now - args.last, 3)
+    args.last = now
 
 
 def _run(args, delegates):
@@ -78,7 +87,9 @@ def _run(args, delegates):
                 distributed_init_method=(path/"store").as_uri(), is_driver_worker=True)
             worker.init_device()
             with virtual_ep(args.parallel, args.scenario["route"]) as observed:
+                checkpoint(args, "imports_and_worker")
                 worker.load_model()
+                checkpoint(args, "load_model")
                 specs = [worker.get_kv_cache_spec()]
                 from vllm.v1.attention.backends.utils import resolve_kv_cache_layout
                 layout = resolve_kv_cache_layout(cfg, [worker.get_supported_kv_cache_layouts()], specs[0].values())
@@ -92,6 +103,24 @@ def _run(args, delegates):
                 args.output.mkdir(parents=True, exist_ok=True)
                 capture(args, cfg, runner, cache, delegates, observed)
                 print("OK", type(runner), cache.num_blocks)
+
+
+@contextmanager
+def triton_scopes():
+    """Record functional kernel launches even when no nn.Module is invoked."""
+    import torch
+    from triton.runtime.jit import JITFunction
+
+    original = JITFunction.run
+
+    def launch(kernel, *a, **kw):
+        fn = kernel.fn
+        path = f"{fn.__module__}.{fn.__name__}"
+        with torch.profiler.record_function("MTTriton/" + path):
+            return original(kernel, *a, **kw)
+
+    with patch.object(JITFunction, "run", launch):
+        yield
 
 
 def capture(args, cfg, runner, cache, delegates, observed):
@@ -133,13 +162,16 @@ def capture(args, cfg, runner, cache, delegates, observed):
                        for g in groups for b in g.metadata_builders})
     print("Metadata builders:", builders, "Composite forwards:", sorted(delegates))
     step = decode_batch(cfg, cache, args)
+    checkpoint(args, "cache_and_requests")
     prof = torch_npu.profiler
     with prof.profile(activities=[prof.ProfilerActivity.CPU, prof.ProfilerActivity.NPU],
                       schedule=prof.schedule(wait=0, warmup=0, active=1, repeat=1),
                       record_shapes=True) as pr:
-        with layers[0].register_forward_pre_hook(remember_metadata), rec.layers(layers), rec:
+        with (layers[0].register_forward_pre_hook(remember_metadata),
+              rec.layers(layers, scopes=True), triton_scopes(), rec):
             runner.execute_model(step)
         torch.npu.synchronize()
+        checkpoint(args, "profile_step")
     if args.parallel.ep > 1:
         if not observed or any(t.tolist() != args.scenario["route"]["expert_tokens"] for t in observed):
             raise RuntimeError("Local routing does not match the requested virtual EP load")
@@ -147,6 +179,7 @@ def capture(args, cfg, runner, cache, delegates, observed):
     if not set(range(len(layers))).issubset(actual):
         raise RuntimeError("Incomplete layer capture, check vLLM composite dispatch registration")
     pr.export_chrome_trace(str((args.output / "trace.json").resolve()))
+    checkpoint(args, "profiler_parse")
     planes = {}
     for name, meta in resources.items():
         if hasattr(meta, "seq_lens") and hasattr(meta, "slot_mapping"):
@@ -179,6 +212,9 @@ def capture(args, cfg, runner, cache, delegates, observed):
     (args.output / "execution_graph.json").write_text(json.dumps(graph, allow_nan=False))
     (args.output / "dispatch.json").write_text(json.dumps(dict(info, nodes=rec.nodes())))
     build(args.output)
+    checkpoint(args, "export")
+    (args.output / "timing.json").write_text(json.dumps(args.times, indent=2))
+    print("Seconds", args.times)
 
 
 def decode_batch(cfg, cache, args):

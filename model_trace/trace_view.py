@@ -11,11 +11,15 @@ def summarize(data, trace):
     events = trace if isinstance(trace, list) else trace["traceEvents"]
     nodes = data["nodes"]
     host, starts, ends, kernels = {}, {}, {}, []
+    scopes = {"MTLayer": [], "MTModule": [], "MTTriton": []}
     for e in events:
         if e.get("cat") == "async_npu" and e["ph"] in ("s", "f"):
             (starts if e["ph"] == "s" else ends)[e["id"]] = e
         if e["ph"] != "X":
             continue
+        prefix, _, value = e["name"].partition("/")
+        if prefix in scopes:
+            scopes[prefix].append((value, e))
         if e["name"].startswith("MT/"):
             _, idx, op = e["name"].split("/", 2)
             if op != nodes[int(idx)]["op"]:
@@ -64,16 +68,22 @@ def summarize(data, trace):
 
     cpu = intervals(enumerate(launches))
     markers = intervals(host.items())
+    ranges = {k: intervals(v) for k, v in scopes.items()}
     tasks = []
     for e in sorted(kernels, key=offset):
         src = sources.get(key(e))
         parent = None
         launch = {}
+        scope = {}
         if src:
+            for key_, index in ranges.items():
+                hit = next(enclosing(index, src), None)
+                if hit is not None:
+                    scope[key_] = hit
             launch = min((launches[i] for i in enclosing(cpu, src)), key=lambda h: h["dur"], default={})
             parent = next(enclosing(markers, src), None)
         tasks.append(dict(name=e["name"], launch=launch.get("name"), inputs=launch_inputs(launch), ts=offset(e), dur=e["dur"],
-                          stream=e["tid"], kind=e["args"]["Task Type"], parent=parent))
+                          stream=e["tid"], kind=e["args"]["Task Type"], parent=parent, scope=scope))
     return dict(data, nodes=blocks, tasks=tasks)
 
 

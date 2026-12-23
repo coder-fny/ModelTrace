@@ -69,3 +69,11 @@ python3 -m examples.check_ascend_cases outputs/a2
 - 设备时间轴 2,631 项，36 项缺少直接关联的 dispatcher 算子，标记 unresolved。已关联任务显示 dispatcher 边界的形状。bs 由算子规则推导，未识别的维度保留采集值。
 - OP-Model v2 将 4,916 次调用归并成 453 个用例，拒绝 0 个。其中 442 个 needs_adapter，11 个 structural。联调检查逐条对照算子名、引用和依赖，没有执行单算子性能测试。
 - 同入口另测了仓库中的 Qwen2 单卡和 Qwen3 MoE EP32。新架构需由镜像原生支持，当前层定位要求能找到唯一匹配层数的 layers 容器。虚拟通信适配的是 Ascend FusedMoE 的均衡接收路径，未覆盖任意自定义分布式后端。
+
+## 层和模块归属
+
+Runner 在每层及每个 nn.Module 的进入和退出处记录独立的 MTLayer 和 MTModule 范围，在 Triton JIT 入口记录 MTTriton 范围。导出时通过 CANN 的 async_npu 流标识回查任务的主机启动事件，再在该进程、该线程匹配嵌套范围。即使设备异步执行时主机已进入下一层，仍按启动时的层归属显示。
+
+Chrome 的 Details 中，scope 保留匹配到的原始路径。对直接在 Attention 中执行的函数，结合 Triton 函数路径或内核名区分 Indexer 和 Compressor。没有 TorchDispatch 调用的任务保留空 dispatch_id 和 unresolved 形状。没有范围依据时不从相邻任务补层号。原始范围只用于关联，不增加设备图上的算子或耗时。
+
+指定 --artifacts 会保留 timing.json，单位是秒。它记录从进入 Runner 到生成报告的各阶段墙钟时间，包含加载、采集、同步、解析和导出，不包含进程退出时的资源回收。profile_step 包含采集开销，不能当作推理延迟。

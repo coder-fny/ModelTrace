@@ -38,3 +38,21 @@ def module_roles(nodes, moe=False):
             role = path[-1] or "Other"
         roles[i] = role
     return roles
+
+
+def scoped_role(scope, kernel, fallback, moe):
+    """Resolve functional submodules inside a measured module range."""
+    path = scope.get("MTModule", "")
+    launch = scope.get("MTTriton", "")
+    if "indexer" in launch or (".self_attn" in path and "indexer" in kernel.lower()):
+        return "Indexer"
+    if ".compressor." in launch or (".self_attn" in path and kernel in
+                                     ("_pool_kernel", "_cache_update_kernel")):
+        return "Compressor"
+    if "engram" in launch:
+        return "Engram"
+    if fallback is not None:
+        return fallback
+    if path:
+        return module_roles([dict(module=path, op="")], moe)[0]
+    return "Other"

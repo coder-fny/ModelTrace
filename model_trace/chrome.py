@@ -53,6 +53,8 @@ def profile(cases):
             args = dict(bs=batch, order=order, layer=layer, module=module, kernel=task["name"],
                         operator=task["op"], stream=stream, dispatch_id=task["dispatch_id"],
                         context=case.get("context"), **parallel)
+            if task.get("scope"):
+                args["scope"] = task["scope"]
             if rule:
                 args = dict(inputs=shapes(rule["inputs"]), outputs=shapes(rule["outputs"]), **args)
                 for field in ("inputs", "outputs"):

@@ -67,3 +67,31 @@ class RuntimeTests(unittest.TestCase):
                               node("flash_trace.pool.default"), node(write, None, None, 3),
                               node(write, None, None, None)])
         self.assertEqual([roles[i] for i in (2,4,5)], ["Indexer", "Compressor", "Attention"])
+
+    def test_scopes_survive_missing_dispatch_and_async_execution(self):
+        from model_trace.trace_view import summarize
+
+        def span(name, ts, dur, tid=1):
+            return dict(name=name, ph="X", ts=ts, dur=dur, pid=1, tid=tid)
+
+        events = [span("MTLayer/Layer 2", 0, 20),
+                  span("MTModule/model.layers.2", 1, 18),
+                  span("MTModule/model.layers.2.self_attn", 2, 16),
+                  span("MTTriton/ops.triton.compressor._pool_kernel", 5, 2),
+                  span("MTLayer/Layer 3", 100, 50)]
+        for i, (name, start, tid) in enumerate([
+                ("_quantize_indexer_query_kernel", 4, 1), ("_pool_kernel", 6, 1),
+                ("_cache_update_kernel", 8, 1), ("_prepare_indexer_indices_kernel", 10, 1),
+                ("_pool_kernel", 11, 2), ("_pool_kernel", 30, 1)]):
+            events.extend([dict(name="flow", cat="async_npu", id=i, ph="s", ts=start, pid=1, tid=tid),
+                           dict(name="flow", cat="async_npu", id=i, ph="f", ts=101+i, pid=2, tid=4),
+                           dict(span(name, 101+i, 1, 4), pid=2, args={"Task Type": "KERNEL"})])
+        case = device_case(summarize(dict(nodes=[], runner="NPUModelRunner", tokens=4), events))
+        tasks = case["tasks"]
+        self.assertEqual([t["layer"] for t in tasks], ["Layer 2"]*4 + ["NPU"]*2)
+        self.assertEqual([t["module"] for t in tasks[:4]],
+                         ["Indexer", "Compressor", "Compressor", "Indexer"])
+        self.assertTrue(all(t["dispatch_id"] is None for t in tasks))
+        self.assertEqual(tasks[1]["scope"]["MTModule"], "model.layers.2.self_attn")
+        spans = [e for e in profile([case])["traceEvents"] if e.get("cat") == "Layer"]
+        self.assertEqual([(e["name"], e["dur"]) for e in spans], [("Layer 2", 4), ("NPU", 2)])
