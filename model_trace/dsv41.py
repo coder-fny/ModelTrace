@@ -2,13 +2,14 @@
 import argparse
 import json
 from model_trace.timeline import write_trace
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 import torch
+from model_trace.execution import execution_graph
 import vllm
 from torch import nn
 from torch._subclasses.fake_tensor import FakeTensorMode
@@ -78,7 +79,8 @@ def layer(c, i, route):
             setattr(state, f"hc_{side}_{field}", None)
 
     def forward(*a, **kw):
-        with record_function(f"decoder.layer.{i:02d}"):
+        annotate = getattr(torch.fx.traceback, "annotate", lambda meta: nullcontext())
+        with record_function(f"decoder.layer.{i:02d}"), annotate({"model_trace_path": f"layers.{i}"}):
             return ds.DeepseekV4DecoderLayer.forward(state, *a, **kw)
     return forward
 
@@ -117,6 +119,7 @@ def main():
 
 def simulate(config, cases, output, timing, rank=0, context=128, graph=False):
     c = NS(**json.loads(config.read_text())["text_config"])
+    schemas = {}
     runs = []
     events = []
     with TemporaryDirectory() as tmp, ExitStack() as stack:
@@ -135,7 +138,7 @@ def simulate(config, cases, output, timing, rank=0, context=128, graph=False):
             pos = torch.full((n,), context, dtype=torch.long)
             run = dict(tokens=n, ep=ep, dp=ep, rank=rank, global_batch=n*ep, context=context)
             if graph:
-                nodes = capture_forward(model, ids, pos)
+                nodes = capture_forward(model, ids, pos, schema_table=schemas)
                 for node in nodes:
                     node.pop("source", None)
                     node["origin"] = "partial_text_proxy"
@@ -153,7 +156,7 @@ def simulate(config, cases, output, timing, rank=0, context=128, graph=False):
         vllm=vllm.__version__, displayTimeUnit="ms",
         scope="CPU FakeTensor, vLLM text and decoder control flow. Shape proxies for attention, mHC and MoE. No Engram, quantization, vision, MTP or device timing.")
     write_trace(output, profile, timing)
-    return dict(model=profile["model"], scope=profile["scope"], runs=runs,
+    return execution_graph(schemas, config=c, model=profile["model"], scope=profile["scope"], runs=runs,
                 adaptation="partial_text_proxy", vllm=vllm.__version__, torch=torch.__version__)
 
 

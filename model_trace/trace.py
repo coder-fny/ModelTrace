@@ -12,6 +12,7 @@ from model_trace.timeline import write_trace
 from model_trace.routing import routing
 from model_trace.report import analyze, render
 import torch
+from model_trace.execution import execution_graph
 from torch._subclasses.fake_tensor import FakeTensorMode
 
 HERE = Path(__file__).resolve().parents[1]
@@ -123,6 +124,7 @@ def run(args):
     args.stage = "backend"
     if cfg.device_config.device_type != "cpu" or (moe and cfg.quant_config is not None):
         raise ValueError("Requires CPU vLLM; logical EP requires unquantized model")
+    schemas = {}
     results = []
     events = []
     args.stage = "parallel_setup"
@@ -168,9 +170,9 @@ def run(args):
                             args.stage = "forward"
                             session = getattr(args, "adaptation", None)
                             if session is None:
-                                nodes = capture_forward(model, ids, pos)
+                                nodes = capture_forward(model, ids, pos, schema_table=schemas)
                             else:
-                                nodes = session.execute(lambda: capture_forward(model, ids, pos))
+                                nodes = session.execute(lambda: capture_forward(model, ids, pos, schema_table=schemas))
                         args.stage = "analysis"
                         for node in nodes:
                             node.pop("source", None)
@@ -195,7 +197,7 @@ def run(args):
     write_trace(args.profile_out, dict(traceEvents=events, displayTimeUnit="ms",
         timing="Independent CPU FakeTensor forwards aligned at zero; not device latency",
         model=model_cls.__name__, vllm=vllm.__version__, torch=torch.__version__), args.timing)
-    return dict(model=model_cls.__name__, vllm=vllm.__version__, torch=torch.__version__,
+    return execution_graph(schemas, config=hf, model=model_cls.__name__, vllm=vllm.__version__, torch=torch.__version__,
                 scope="CPU fake forward; no attention metadata, scheduler, logits or kernels",
                 adaptation="cyclic synthetic EP" if moe else "native model forward",
                 runs=results)

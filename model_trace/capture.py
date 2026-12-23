@@ -3,6 +3,8 @@ import torch
 from torch.fx.experimental.proxy_tensor import make_fx
 from torch.utils._pytree import tree_leaves
 
+from model_trace.execution import Identities, module_paths, record_call, storage_of
+
 
 def _metadata(value):
     if isinstance(value, torch.Tensor):
@@ -17,8 +19,8 @@ def _metadata(value):
 def _storages(value):
     # Keep storage objects alive. Fake tensors may all have null data pointers.
     return tuple(dict.fromkeys(
-        t.untyped_storage() for t in tree_leaves(value)
-        if isinstance(t, torch.Tensor) and t.layout == torch.strided
+        key for t in tree_leaves(value)
+        if isinstance(t, torch.Tensor) and (key := storage_of(t)) is not None
     ))
 
 
@@ -30,12 +32,14 @@ def _arguments(node):
             yield arg, value
 
 
-def _serialize(graph, model):
+def _serialize(graph, model, schemas):
+    ids = Identities()
     params = model.named_parameters() if isinstance(model, torch.nn.Module) else ()
     names = {id(p): name for name, p in params}
     outputs, storage, owners, writers = {}, {}, {}, {}
     rows = []
     for node in graph.graph.nodes:
+        missing = []
         value = node.meta.get("val")
         if node.op == "get_attr":
             attr = getattr(graph, node.target)
@@ -58,11 +62,17 @@ def _serialize(graph, model):
                 if key in writers:
                     deps.append(writers[key])
 
-        outputs[node] = _metadata(value)
+        outputs[node] = ids.metadata(value, missing)
         storage[node] = _storages(value)
-        rows.append(dict(id=node.name, kind=node.op, op=str(node.target),
+        op = str(node.target)
+        if node.op == "call_function" and " at 0x" in op:
+            op = getattr(node.target, "__qualname__", type(node.target).__qualname__)
+        rows.append(dict(id=node.name, kind=node.op, op=op,
                          inputs=inputs, weights=weights, deps=list(dict.fromkeys(deps)),
-                         output=outputs[node]))
+                         output=outputs[node], missing=missing, origin="cpu_fx"))
+        if node.op == "call_function":
+            record_call(node, rows[-1], schemas, value)
+            outputs[node] = rows[-1]["output"]
 
         for arg, actual in _arguments(node):
             alias = arg.alias_info
@@ -87,10 +97,11 @@ def _serialize(graph, model):
 
 
 @torch.no_grad()
-def capture_forward(model, ids, pos):
+def capture_forward(model, ids, pos, *, schema_table=None):
     """Trace only the supplied path. Let missing fake kernels reach Adaptation."""
     def forward(arg0, arg1):
         return model(arg0, arg1)
 
-    graph = make_fx(forward, tracing_mode="fake", _allow_non_fake_inputs=True)(ids, pos)
-    return _serialize(graph, model)
+    with module_paths(model):
+        graph = make_fx(forward, tracing_mode="fake", _allow_non_fake_inputs=True)(ids, pos)
+    return _serialize(graph, model, schema_table if schema_table is not None else {})
