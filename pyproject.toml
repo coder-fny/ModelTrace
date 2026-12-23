@@ -19,4 +19,4 @@ packages = ["model_trace"]
 test = ["torch>=2.14", "numpy"]
 
 [tool.setuptools.package-data]
-model_trace = ["trace_view.html"]
+model_trace = ["trace_view.html", "dsv41_ep.html"]

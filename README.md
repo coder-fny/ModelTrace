@@ -4,7 +4,7 @@
 
 **适用范围**　可查看当前输入路径的算子、张量、部分矩阵计算量和模拟 EP 通信量。静态时间线上每个算子固定占 1 μs。请勿据此推断设备延迟、峰值显存或扩卡收益。
 
-[架构与实现](docs/architecture.md) · [运行指南](docs/usage.md) · [Qwen EP 样例](tests/fixtures/runs/qwen-ep/) · [贡献指南](CONTRIBUTING.md)
+[DSV4.1 Flash EP 模拟与 Trace View](docs/dsv41-ep.md) · [架构与实现](docs/architecture.md) · [运行指南](docs/usage.md) · [Qwen EP 样例](tests/fixtures/runs/qwen-ep/) · [贡献指南](CONTRIBUTING.md)
 
 ## 昇腾 A2 实机捕获
 
