@@ -17,7 +17,9 @@ def check(directory):
     assert resources and all(r["seq_lens"] == expected for r in resources.values())
     for name, resource in resources.items():
         # Circular compressor state has no per-token slots.
-        if not name.endswith(".compressor.state_cache"):
+        if resource.get("cache_kind") == "recurrent":
+            assert len(resource["state_indices"]) == run["tokens"]
+        elif not name.endswith(".compressor.state_cache"):
             slots = resource["slot_mapping"]
             assert len(slots) == run["tokens"]
             assert all(min(s) >= 0 if isinstance(s, list) else s >= 0 for s in slots), name

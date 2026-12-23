@@ -10,7 +10,9 @@ def module_roles(nodes, moe=False):
         inputs = [edge.get("source") for edge in node.get("inputs", [])]
         if op == "_to_copy":
             casts.add(i)
-        if "indexer" in path or op in ("quantize_query", "sort_indices", "npu_quant_lightning_indexer_v3"):
+        if any(part in ("linear_attn", "linear_attention") for part in path):
+            role = "Linear Attention"
+        elif "indexer" in path or op in ("quantize_query", "sort_indices", "npu_quant_lightning_indexer_v3"):
             role = "Indexer"
         elif "compressor" in path or node["op"] == "flash_trace.pool.default":
             role = "Compressor"
@@ -18,9 +20,9 @@ def module_roles(nodes, moe=False):
                 roles[inputs[0]] = role
         elif op.startswith("npu_hc_"):
             role = "mHC"
-        elif "mlp" in path or "experts" in path:
+        elif any(k in path for k in ("mlp", "ffn", "feed_forward", "experts")):
             role = "MoE" if moe or "experts" in path else "MLP"
-        elif "self_attn" in path or "attention" in op:
+        elif any(k in path for k in ("attn", "self_attn", "attention", "self_attention")) or "attention" in op:
             role = "Attention"
             # Functional calls inherit the outer attention path. Follow the data
             # through views and casts, using the update operand for cache writes.

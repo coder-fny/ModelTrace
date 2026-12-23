@@ -86,9 +86,13 @@ def _run(args, delegates):
             worker = NPUWorker(vllm_config=cfg, local_rank=0, rank=0,
                 distributed_init_method=(path/"store").as_uri(), is_driver_worker=True)
             worker.init_device()
-            with virtual_ep(args.parallel, args.scenario["route"]) as observed:
+            from model_trace.virtual import tensor_parallel
+            with (tensor_parallel(cfg, args.parallel),
+                  virtual_ep(args.parallel, args.scenario["route"]) as observed):
                 checkpoint(args, "imports_and_worker")
                 worker.load_model()
+                from vllm.platforms import current_platform
+                current_platform.update_block_size_for_backend(cfg)
                 checkpoint(args, "load_model")
                 specs = [worker.get_kv_cache_spec()]
                 from vllm.v1.attention.backends.utils import resolve_kv_cache_layout
@@ -106,7 +110,7 @@ def _run(args, delegates):
 
 
 @contextmanager
-def triton_scopes():
+def triton_scopes(rec, launches):
     """Record functional kernel launches even when no nn.Module is invoked."""
     import torch
     from triton.runtime.jit import JITFunction
@@ -116,7 +120,13 @@ def triton_scopes():
     def launch(kernel, *a, **kw):
         fn = kernel.fn
         path = f"{fn.__module__}.{fn.__name__}"
-        with torch.profiler.record_function("MTTriton/" + path):
+        index = len(launches)
+        names = getattr(kernel, "arg_names", ())
+        params = dict(zip(names, a))
+        params.update(kw)
+        launches.append({k: rec.ids.metadata(v, []) for k, v in params.items()
+                         if isinstance(v, torch.Tensor)})
+        with torch.profiler.record_function(f"MTTriton/{index}/{path}"):
             return original(kernel, *a, **kw)
 
     with patch.object(JITFunction, "run", launch):
@@ -131,12 +141,21 @@ def capture(args, cfg, runner, cache, delegates, observed):
     from model_trace.trace_view import build
 
     model = runner.get_model()
-    layers, = [m for path, m in model.named_modules() if path.split(".")[-1] == "layers"
-               and len(m) == cfg.model_config.hf_text_config.num_hidden_layers]
+    from model_trace.discovery import discover_layers, module_roles_by_type
+    layer_path, layers = discover_layers(model, cfg.model_config.hf_text_config.num_hidden_layers)
     attention = {}
     resources = {}
 
-    def remember_metadata(module, inputs):
+    launches = []
+    batch_inputs = {}
+
+    def remember_metadata(module, inputs, kwargs):
+        from model_trace.dispatch import tensors
+        for t in tensors((inputs, kwargs)):
+            if t.is_floating_point() and t.ndim == 2 and t.shape[0] == args.tokens:
+                batch_inputs[rec.ids.metadata(t, [])["tensor_id"]] = 0
+            elif not t.is_floating_point() and t.ndim in (1, 2) and t.shape[-1] == args.tokens:
+                batch_inputs[rec.ids.metadata(t, [])["tensor_id"]] = t.ndim - 1
         from vllm.forward_context import get_forward_context
         current = get_forward_context().attn_metadata
         if isinstance(current, dict):
@@ -158,6 +177,7 @@ def capture(args, cfg, runner, cache, delegates, observed):
             return super().__torch_dispatch__(func, types, args, kwargs)
 
     rec = NativeRecorder(model)
+    module_roles = module_roles_by_type(model)
     builders = sorted({type(b).__name__ for groups in runner.attn_groups
                        for g in groups for b in g.metadata_builders})
     print("Metadata builders:", builders, "Composite forwards:", sorted(delegates))
@@ -167,8 +187,8 @@ def capture(args, cfg, runner, cache, delegates, observed):
     with prof.profile(activities=[prof.ProfilerActivity.CPU, prof.ProfilerActivity.NPU],
                       schedule=prof.schedule(wait=0, warmup=0, active=1, repeat=1),
                       record_shapes=True) as pr:
-        with (layers[0].register_forward_pre_hook(remember_metadata),
-              rec.layers(layers, scopes=True), triton_scopes(), rec):
+        with (layers[0].register_forward_pre_hook(remember_metadata, with_kwargs=True),
+              rec.layers(layers, scopes=True), triton_scopes(rec, launches), rec):
             runner.execute_model(step)
         torch.npu.synchronize()
         checkpoint(args, "profile_step")
@@ -180,19 +200,32 @@ def capture(args, cfg, runner, cache, delegates, observed):
         raise RuntimeError("Incomplete layer capture, check vLLM composite dispatch registration")
     pr.export_chrome_trace(str((args.output / "trace.json").resolve()))
     checkpoint(args, "profiler_parse")
+    batch = runner.execute_model_state.input_batch
+    seq_lens = batch.seq_lens[:args.tokens].tolist()
+    query_lens = batch.num_scheduled_tokens[:args.tokens].tolist()
+    if seq_lens != [args.context + 1] * args.tokens or query_lens != [1] * args.tokens:
+        raise RuntimeError(f"Unexpected decode request lengths {seq_lens}, {query_lens}")
     planes = {}
     for name, meta in resources.items():
         if hasattr(meta, "seq_lens") and hasattr(meta, "slot_mapping"):
             planes[str(name)] = dict(builder_output=type(meta).__name__,
                                      seq_lens=meta.seq_lens.tolist(),
                                      slot_mapping=meta.slot_mapping.tolist())
+        elif getattr(meta, "non_spec_state_indices_tensor", None) is not None:
+            planes[str(name)] = dict(builder_output=type(meta).__name__,
+                                     seq_lens=seq_lens, cache_kind="recurrent",
+                                     state_indices=meta.non_spec_state_indices_tensor.tolist())
     (args.output / "kv_metadata.json").write_text(json.dumps(planes))
     print("KV resources:", len(planes), list(planes.items())[:1])
     info = dict(model=args.model.name, runner=type(runner).__name__,
-                metadata_builders=builders, dtype="bfloat16", quantization=None,
+                batch_inputs=batch_inputs, decoder_path=layer_path, metadata_builders=builders, dtype="bfloat16", quantization=None,
                 cache_layout=cache.kv_cache_layout, cache_blocks=cache.num_blocks, tokens=args.tokens, context=args.context,
-                virtual_ep=args.parallel.ep > 1, verified_dispatches=len(observed), weights="dummy")
+                virtual_tp=args.parallel.tp > 1, virtual_ep=args.parallel.ep > 1, verified_dispatches=len(observed), weights="dummy")
     for node in rec.graph_nodes:
+        if args.parallel.tp > 1 and node["op"] in (
+                "vllm.all_reduce.default", "vllm.all_gather.default", "vllm.reduce_scatter.default"):
+            node["op_context"] = dict(source="simulated", group="tp", world_size=args.parallel.tp,
+                                      rank=args.parallel.tp_rank, assumption="symmetric_replicas")
         meta = attention.get(node.get("dispatch_id"))
         if meta is not None and getattr(meta, "seq_lens_list", None) is not None:
             q = [0, *meta.actual_seq_lengths_q]
@@ -203,6 +236,12 @@ def capture(args, cfg, runner, cache, delegates, observed):
                                       block_size=cfg.cache_config.block_size,
                                       block_table=meta.block_tables.tolist(),
                                       slot_mapping=meta.slot_mapping.tolist())
+        plane = planes.get(node.get("module"))
+        if plane and plane.get("cache_kind") == "recurrent" and "attention" in node["op"]:
+            node["op_context"] = dict(source=plane["builder_output"], phase="decode",
+                                      cache_kind="recurrent", state_indices=plane["state_indices"],
+                                      q_lens=query_lens, kv_lens=seq_lens,
+                                      length_unit="logical_tokens")
         if observed and "grouped_matmul" in node["op"]:
             node["op_context"] = dict(group_rows=args.scenario["route"]["expert_tokens"],
                                       weight_axes="GKN", source="simulated")
@@ -210,7 +249,7 @@ def capture(args, cfg, runner, cache, delegates, observed):
                             capture_method="torch_dispatch", **info,
                             runs=[dict(args.scenario, nodes=rec.graph_nodes)])
     (args.output / "execution_graph.json").write_text(json.dumps(graph, allow_nan=False))
-    (args.output / "dispatch.json").write_text(json.dumps(dict(info, nodes=rec.nodes())))
+    (args.output / "dispatch.json").write_text(json.dumps(dict(info, nodes=rec.nodes(), triton_launches=launches, module_roles=module_roles)))
     build(args.output)
     checkpoint(args, "export")
     (args.output / "timing.json").write_text(json.dumps(args.times, indent=2))

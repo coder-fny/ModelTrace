@@ -13,7 +13,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(s["global_batch"], 256)
             self.assertEqual(s["ep_rank"], 35 % ep)
             self.assertEqual(s["route"]["expert_tokens"], [ep//8]*(256//ep))
-        for kw in (dict(tp=2), dict(dp=3, ep=2), dict(rank=-1)):
+        for kw in (dict(tp=0), dict(tp=2, tp_rank=2), dict(dp=3, ep=2), dict(rank=-1)):
             with self.assertRaises(ValueError):
                 Parallel(**kw)
 

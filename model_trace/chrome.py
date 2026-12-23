@@ -25,6 +25,8 @@ def profile(cases):
         title = f'{case.get("model")} | bs={batch} | ctx={case.get("context")}'
         if parallel:
             title += " | " + " ".join(f"{k.upper()}={v}" for k,v in parallel.items())
+        if parallel.get("tp", 1) > 1:
+            title += " | simulated TP · replicated collectives"
         if case.get("virtual_ep"):
             title += " | simulated EP · balanced routing · dummy weights"
         events.append(dict(ph="M", pid=pid, tid=0, name="process_name", args=dict(name=title)))
@@ -55,12 +57,16 @@ def profile(cases):
                         context=case.get("context"), **parallel)
             if task.get("scope"):
                 args["scope"] = task["scope"]
+            if task.get("operands"):
+                args["triton_operands"] = {k: shapes([v]) for k, v in task["operands"].items()}
             if rule:
+                if rule.get("dependency"):
+                    args["shape_inference"] = "tensor_dependency"
                 args = dict(inputs=shapes(rule["inputs"]), outputs=shapes(rule["outputs"]), **args)
                 for field in ("inputs", "outputs"):
                     args[field+"_actual"] = shapes(project(rule[field], batch))
             else:
-                args.update(inputs_actual=shapes(task["inputs"]), shape_status="unresolved")
+                args.update(inputs_actual=shapes(task["inputs"]), shape_status="operands_only" if task.get("operands") else "unresolved")
             name = task["label"]
             if task["op"] == "npu.npu_grouped_matmul.default":
                 name = {"up": "GMM Up", "down": "GMM Down"}.get(name, "GMM")

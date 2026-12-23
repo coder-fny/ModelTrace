@@ -35,7 +35,7 @@ python3 -m examples.check_runner captures/flash
 2. 从 worker 读取 KV 规格及可用布局，按引擎的 layout、group、cache 规划流程为 KV 提供 2 GiB 预算。worker.initialize_from_config 初始化缓存和各组 MetadataBuilder。
 3. 使用原生 KVCacheManager 分配块，构造一次 SchedulerOutput，每个请求带有指定长度的已计算前缀并追加一个 token。NPUModelRunner.execute_model 生成设备输入、槽位和 Attention 元数据。kv_metadata.json 保存 Forward 中观察到的长度和槽位。捕获包括 Runner 准备阶段的设备工作，未执行历史 prefill，KV 内容不代表真实 prompt。
 4. 在 vLLM 注册 NPU 自定义算子时记录复合 Forward 的 Python 实现。对这些调用直接进入上游实现并重新启用 TorchDispatchMode，展开内部算子，不重复记录包装层。CANN profiler 负责采集设备任务。依赖镜像中的 vLLM 0.34 内部接口。
-5. 并行参数支持 tp=1，dp 默认为 ep，ep 必须整除 dp。物理进程组大小为 1。虚拟 EP 通过 FusedMoEParallelConfig 分片，以 rank % ep 选择专家，在原生 AllGather dispatcher 入口用均衡本地专家编号模拟接收的 token 副本。保留本地路由算子、专家计算和合并。每次 dispatch 的 group_list 必须与场景一致。设备时间轴包含虚拟路由生成的本地张量运算，剔除 EVENT RECORD 和 EVENT WAIT。未执行 64 卡 HCCL，也不推断真实 token 倾斜或通信时延。仅支持对称负载。
+5. 并行参数支持 tp、tp_rank、dp、ep 和 rank。dp 默认为 ep，ep 必须整除 dp。tp_rank 为 TP 组内序号，rank 为逻辑 DP 编号。物理进程组大小为 1。虚拟 EP 通过 FusedMoEParallelConfig 分片，以 rank % ep 选择专家，在原生 AllGather dispatcher 入口用均衡本地专家编号模拟接收的 token 副本。保留本地路由算子、专家计算和合并。每次 dispatch 的 group_list 必须与场景一致。设备时间轴包含虚拟路由生成的本地张量运算，剔除 EVENT RECORD 和 EVENT WAIT。未执行 64 卡 HCCL，也不推断真实 token 倾斜或通信时延。仅支持对称负载。
 
 - 未指定 --artifacts 时只保留最终 JSON。指定后另存执行图与原始采集，供 OP-Model 联调。可用 `python3 -m model_trace.trace_view 目录1 目录2 --output trace_view.json` 离线合并多组采集。设备任务与外层算子可能多对一，无法推导的 Shape 标记为 unresolved。
 
@@ -68,7 +68,7 @@ python3 -m examples.check_ascend_cases outputs/a2
 - 40 层共 40 次 Sparse Flash MLA、80 次 GMM、8 次 Lightning Indexer。每层 6 个本地专家，每个专家 4 行。Indexer 层号与配置中的 index_source_layer_ids 一致。
 - 设备时间轴 2,631 项，36 项缺少直接关联的 dispatcher 算子，标记 unresolved。已关联任务显示 dispatcher 边界的形状。bs 由算子规则推导，未识别的维度保留采集值。
 - OP-Model v2 将 4,916 次调用归并成 453 个用例，拒绝 0 个。其中 442 个 needs_adapter，11 个 structural。联调检查逐条对照算子名、引用和依赖，没有执行单算子性能测试。
-- 同入口另测了仓库中的 Qwen2 单卡和 Qwen3 MoE EP32。新架构需由镜像原生支持，当前层定位要求能找到唯一匹配层数的 layers 容器。虚拟通信适配的是 Ascend FusedMoE 的均衡接收路径，未覆盖任意自定义分布式后端。
+- 同入口另测了仓库中的 Qwen2 单卡和 Qwen3 MoE EP32。新架构需由镜像原生支持，层定位使用配置中的深度与模块结构，候选得分相同时会报告歧义。虚拟通信适配的是 Ascend FusedMoE 的均衡接收路径，未覆盖任意自定义分布式后端。
 
 ## 层和模块归属
 
@@ -77,3 +77,23 @@ Runner 在每层及每个 nn.Module 的进入和退出处记录独立的 MTLayer
 Chrome 的 Details 中，scope 保留匹配到的原始路径。对直接在 Attention 中执行的函数，结合 Triton 函数路径或内核名区分 Indexer 和 Compressor。没有 TorchDispatch 调用的任务保留空 dispatch_id 和 unresolved 形状。没有范围依据时不从相邻任务补层号。原始范围只用于关联，不增加设备图上的算子或耗时。
 
 指定 --artifacts 会保留 timing.json，单位是秒。它记录从进入 Runner 到生成报告的各阶段墙钟时间，包含加载、采集、同步、解析和导出，不包含进程退出时的资源回收。profile_step 包含采集开销，不能当作推理延迟。
+
+## 换模型验证
+
+在同一台 A2 的同一镜像中测试了 [Qwen3.5-4B](https://modelscope.cn/models/Qwen/Qwen3.5-4B/resolve/master/config.json) 和 [Qwen3.5-35B-A3B](https://modelscope.cn/models/Qwen/Qwen3.5-35B-A3B/resolve/master/config.json) 的原始配置，每个示例目录仅含 config.json。两个模型均使用原生文本 Forward 和 BF16 dummy 权重，无需下载 tokenizer。使用新目录运行以下命令。
+
+```bash
+python3 -m model_trace.native --model demo-qwen35 --parallel examples/tp2.json \
+  --tokens 4 --context 129 --artifacts outputs/tp2-a --output outputs/tp2-a/trace_view.json
+python3 -m model_trace.native --model demo-qwen35 --parallel examples/tp2.json \
+  --tokens 7 --context 129 --artifacts outputs/tp2-b --output outputs/tp2-b/trace_view.json
+python3 -m examples.check_batch outputs/tp2-a outputs/tp2-b
+python3 -m model_trace.native --model demo-qwen35-moe --parallel examples/tp2-ep64.json \
+  --tokens 4 --context 129 --artifacts outputs/moe --output outputs/moe/trace_view.json
+op-model cases outputs/moe/execution_graph.json --version 2 -o outputs/moe/cases.json
+python3 -m examples.check_runner outputs/moe
+```
+
+- 模块发现以重复容器、子模块编号、深度和文本分支为依据。结合类名、模块路径和调用范围推导语义。新模型若含多个同等候选，入口会明确报错。仅验证了当前镜像的原生文本解码，未覆盖任意远程模型实现。
+- 在单卡 worker 初始化后临时注册 TP 和专家 TP 组，以对称副本模拟 AllReduce、AllGather 和 ReduceScatter。TP2 × EP64 是两个独立逻辑维度，专家数按 EP 划分，专家内部矩阵再按 TP 分片。此处不模拟真实多机拓扑、通信带宽、PP 流水线或 CP。未开启独立的 SP 调度。进程退出前恢复原生组。
+- 单次采集按张量身份、存储视图、写目标和 Triton 参数传递批量轴，并保留已有算子规则。对融合调用的轴继承属于推断。仅有 Triton 参数时，Details 中的 triton_operands 不区分读写。未知或数据依赖维度可能保留采集值。第二次不同批量仅用于验证，运行时生成图无需两次采集。

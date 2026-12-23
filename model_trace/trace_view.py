@@ -79,6 +79,9 @@ def summarize(data, trace):
             for key_, index in ranges.items():
                 hit = next(enclosing(index, src), None)
                 if hit is not None:
+                    if key_ == "MTTriton" and "/" in hit:
+                        index_str, hit = hit.split("/", 1)
+                        scope["launch_id"] = int(index_str)
                     scope[key_] = hit
             launch = min((launches[i] for i in enclosing(cpu, src)), key=lambda h: h["dur"], default={})
             parent = next(enclosing(markers, src), None)
@@ -98,8 +101,11 @@ def load_case(directory):
                 target = data["nodes"][node["dispatch_id"]]
                 if target["op"] != node["op"]:
                     raise ValueError("Execution graph does not match dispatcher capture")
+                target["args"] = node.get("call", {}).get("args", [])
                 target["module"] = node.get("module", "")
         data["parallel"] = {k: run.get(k, 1) for k in ("tp", "dp", "ep", "rank")}
+        if run.get("tp", 1) > 1:
+            data["parallel"]["tp_rank"] = run["tp_rank"]
         data["topk"] = root.get("model_config", {}).get("num_experts_per_tok") or 1
     return summarize(data, json.loads((directory / "trace.json").read_text()))
 

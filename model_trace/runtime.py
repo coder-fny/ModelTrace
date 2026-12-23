@@ -9,12 +9,13 @@ class Parallel:
     dp: int = 1
     ep: int = 1
     rank: int = 0
+    tp_rank: int = 0
 
     def __post_init__(self):
         if any(type(v) is not int for v in asdict(self).values()):
             raise ValueError("Expected integer parallel sizes")
-        if self.tp != 1:
-            raise ValueError("Single-device replay supports TP=1 only")
+        if not 0 <= self.tp_rank < self.tp:
+            raise ValueError("TP must be positive and tp_rank in [0, TP)")
         if self.ep < 1 or self.dp < 1 or self.dp % self.ep or not 0 <= self.rank < self.dp:
             raise ValueError("EP must divide DP and rank must be in [0, DP)")
 

@@ -170,6 +170,11 @@ def runner_shapes(node, batch, topk):
 
 def device_case(case):
     from model_trace.modules import module_roles, scoped_role
+    if case.get("runner"):
+        from model_trace.symbols import propagate
+        axes = {}
+        rules = propagate(case["nodes"], case["tokens"], case.get("topk", 1),
+                          case.get("batch_inputs", ()), tensor_axes=axes, launches=case.get("triton_launches", ()))
     roles = module_roles(case["nodes"], case.get("topk", 1) > 1)
     tasks = []
     for i, t in enumerate(case["tasks"]):
@@ -178,7 +183,7 @@ def device_case(case):
         rule = symbolic(t, case.get("tokens", 1))
         if case.get("runner"):
             # A surrounding model call may carry unrelated input dimensions.
-            rule = runner_shapes(node, case["tokens"], case.get("topk", 1)) if node else None
+            rule = rules.get(t["parent"])
             if not node:
                 t = dict(t, inputs=[])
         elif not case.get("flash_replay") and not case.get("flash_ep64") and node:
@@ -207,9 +212,21 @@ def device_case(case):
             if label == "weight":
                 label = node["weights"][0].split(".")[-2]
         scope = t.get("scope", {})
-        role = scoped_role(scope, name, roles.get(t["parent"]), case.get("topk", 1) > 1)
+        operands = {}
+        if "launch_id" in scope and case.get("runner"):
+            for arg, meta in case["triton_launches"][scope["launch_id"]].items():
+                shape = list(meta["shape"])
+                axis = axes.get(meta["tensor_id"])
+                if axis and axis[0] < len(shape):
+                    shape[axis[0]] = axis[1]
+                operands[arg] = shape
+        fallback = roles.get(t["parent"])
+        path = scope.get("MTModule", node.get("module", ""))
+        if fallback not in ("mHC", "Indexer", "Compressor", "Linear Attention", "MoE"):
+            fallback = case.get("module_roles", {}).get(path, fallback)
+        role = scoped_role(scope, name, fallback, case.get("topk", 1) > 1)
         tasks.append(dict(index=len(tasks), name=name, ts=t["ts"], dur=t["dur"],
-                          dispatch_id=t["parent"], module=role, scope=scope, op=node.get("op"), label=label, stream=t["stream"], kind=t["kind"],
+                          dispatch_id=t["parent"], module=role, scope=scope, operands=operands, op=node.get("op"), label=label, stream=t["stream"], kind=t["kind"],
                           layer=scope.get("MTLayer", node.get("layer", "NPU")), inputs=t["inputs"],
                           copy="COPY" in name.upper() or "MEMCPY" in name.upper(),
                           rule=rule))
