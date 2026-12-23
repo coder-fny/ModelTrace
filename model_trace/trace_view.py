@@ -11,7 +11,7 @@ def summarize(data, trace):
     events = trace if isinstance(trace, list) else trace["traceEvents"]
     nodes = data["nodes"]
     host, starts, ends, kernels = {}, {}, {}, []
-    scopes = {"MTLayer": [], "MTModule": [], "MTTriton": []}
+    scopes = {"MTLayer": [], "MTModule": [], "MTTriton": [], "MTCommunication": []}
     for e in events:
         if e.get("cat") == "async_npu" and e["ph"] in ("s", "f"):
             (starts if e["ph"] == "s" else ends)[e["id"]] = e
@@ -102,6 +102,12 @@ def load_case(directory):
                 if target["op"] != node["op"]:
                     raise ValueError("Execution graph does not match dispatcher capture")
                 target["python_stack_id"] = node.get("python_stack_id")
+                if target["python_stack_id"] is not None:
+                    stack = data["python_stacks"][target["python_stack_id"]]
+                    target["mla_prefill"] = "/attention/mla_v1.py:" in stack and " in _forward_prefill" in stack
+                    target["force_eplb"] = "/force_eplb.py:" in stack
+                target["op_context"] = node.get("op_context")
+                target["kwargs"] = node.get("call", {}).get("kwargs", {})
                 target["args"] = node.get("call", {}).get("args", [])
                 target["module"] = node.get("module", "")
         data["parallel"] = {k: run.get(k, 1) for k in ("tp", "dp", "ep", "rank")}
@@ -112,7 +118,16 @@ def load_case(directory):
                 data["parallel"][dim] = run[dim]
                 if dim != "sp":
                     data["parallel"][dim + "_rank"] = run[dim + "_rank"]
-        if run.get("cp", 1) > 1:
+        if "enable_force_eplb" in run:
+            data["parallel"]["enable_force_eplb"] = run["enable_force_eplb"]
+        if "phase" in run:
+            data["parallel"].update(phase=run["phase"], query_len=run["query_len"])
+        if "ep_transport" in run:
+            data["parallel"]["ep_rank"] = run["ep_rank"]
+        if "dcp" in run:
+            data["parallel"]["dcp"] = run["dcp"]["world_size"]
+            data["parallel"]["dcp_local_kv"] = run["dcp"]["local_kv_lens"][0]
+        elif "local_context" in run and run.get("cp", 1) > 1:
             data["parallel"]["local_context"] = run["local_context"]
             data["parallel"]["history_range"] = run["history_range"]
         data["topk"] = root.get("model_config", {}).get("num_experts_per_tok") or 1

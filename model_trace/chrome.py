@@ -28,10 +28,13 @@ def profile(cases):
             title += " | " + " ".join(f"{k.upper()}={v}" for k,v in parallel.items())
         if parallel.get("tp", 1) > 1:
             title += " | simulated TP · replicated collectives"
-        if parallel.get("cp", 1) > 1:
+        if "dcp" in parallel:
+            title += " | native DCP · simulated communication · dummy weights"
+        elif "local_context" in parallel:
             title += " | local KV history only · replicated query"
         if case.get("virtual_ep"):
-            title += " | simulated EP · balanced routing · dummy weights"
+            title += " | simulated EP AG/RS · dummy weights" if case.get("native_routing") else (
+                " | simulated EP · balanced routing · dummy weights")
         events.append(dict(ph="M", pid=pid, tid=0, name="process_name", args=dict(name=title)))
         for tid, label in ((1, "Layers"), (2, "Modules"), (3, "Operators")):
             events.append(dict(ph="M", pid=pid, tid=tid, name="thread_name",
@@ -58,6 +61,10 @@ def profile(cases):
             args = dict(bs=batch, order=order, layer=layer, module=module, kernel=task["name"],
                         operator=task["op"], stream=stream, dispatch_id=task["dispatch_id"],
                         context=case.get("context"), **parallel)
+            context = task.get("op_context") or {}
+            for key in ("phase", "group_rows", "q_lens", "kv_lens", "q_layout", "kv_layout", "global_kv_lens"):
+                if key in context:
+                    args[key] = context[key]
             if task.get("python_stack"):
                 args["python_stack"] = task["python_stack"]
                 args["stack_source"] = task["stack_source"]
@@ -65,6 +72,8 @@ def profile(cases):
                 args["stack_source"] = "unavailable"
             if task.get("scope"):
                 args["scope"] = task["scope"]
+            if task.get("scope", {}).get("MTCommunication"):
+                args["communication"] = task["scope"]["MTCommunication"]
             if task.get("operands"):
                 args["triton_operands"] = {k: shapes([v]) for k, v in task["operands"].items()}
             if rule:

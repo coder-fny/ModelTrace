@@ -23,24 +23,28 @@ class Parallel:
             raise ValueError("TP must be positive and tp_rank in [0, TP)")
         if not 0 <= self.pp_rank < self.pp or not 0 <= self.cp_rank < self.cp:
             raise ValueError("Invalid PP or CP size/rank")
+        if self.tp % self.cp or self.cp_rank != self.tp_rank % self.cp:
+            raise ValueError("DCP reuses TP ranks: cp must divide tp and cp_rank must equal tp_rank % cp")
         if self.sp not in (1, self.tp) or (self.sp > 1 and self.pp > 1):
             raise ValueError("Native MoE SP requires sp=tp and pp=1")
-        if self.ep < 1 or self.dp < 1 or self.dp % self.ep or not 0 <= self.rank < self.dp:
-            raise ValueError("EP must divide DP and rank must be in [0, DP)")
+        if self.ep < 1 or self.dp < 1 or (self.dp * self.tp) % self.ep or not 0 <= self.rank < self.dp:
+            raise ValueError("EP must divide DP times TP and rank must be in [0, DP)")
 
-    def scenario(self, n, context, experts=0, topk=0):
+    def scenario(self, n, context, experts=0, topk=0, *, native=False):
         if n <= 0 or context < 0:
             raise ValueError("Invalid decode dimensions")
         if not experts and self.ep != 1:
             raise ValueError("EP requires an expert adapter")
         if self.sp > 1 and (not experts or n % self.sp):
             raise ValueError("MoE SP requires a local batch divisible by sp")
-        start = self.cp_rank * (context // self.cp) + min(self.cp_rank, context % self.cp)
-        local = context // self.cp + int(self.cp_rank < context % self.cp)
+        result = dict(**asdict(self), tokens=n, global_batch=n*self.dp, context=context,
+                      shard_tokens=n // self.sp)
+        if native:
+            if self.ep > 1 and self.tp * self.dp != self.ep:
+                raise ValueError("Native EP size must equal TP times DP")
+            return dict(result, ep_rank=(self.rank * self.tp + self.tp_rank) % self.ep)
         route = routing(experts, topk, self.ep, n // self.sp, self.rank % self.ep) if experts else {}
-        return dict(**asdict(self), tokens=n, global_batch=n*self.dp, context=context,
-                    local_context=local, history_range=[start, start + local], shard_tokens=n // self.sp,
-                    ep_rank=self.rank % self.ep, route=route)
+        return dict(result, ep_rank=self.rank % self.ep, route=route)
 
 
 @dataclass(frozen=True)

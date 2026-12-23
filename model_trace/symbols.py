@@ -43,8 +43,9 @@ def _transfer(op, args, before, axis, after, batch):
     return None
 
 
-def propagate(nodes, batch, topk, seeds=(), *, tensor_axes=None, launches=(), sp=1):
+def propagate(nodes, batch, topk, seeds=(), *, tensor_axes=None, launches=(), sp=1, dp=1, query_len=1):
     from model_trace.device_shapes import runner_shapes
+    batch *= query_len
     symbols = {} if tensor_axes is None else tensor_axes
     symbols.update({tid: (seeds[tid] if isinstance(seeds, dict) else 0, "B") for tid in seeds})
     # Infer the output buffer of an out-parameter attention call and its
@@ -80,7 +81,7 @@ def propagate(nodes, batch, topk, seeds=(), *, tensor_axes=None, launches=(), sp
     # Expert group counts are fixed even when the batch equals the group count.
     fixed = set()
     for node in nodes:
-        rule = runner_shapes(node, batch, topk, sp)
+        rule = runner_shapes(node, batch, topk, sp, dp)
         if not rule:
             continue
         op = node["op"].split(".")[1]
@@ -164,4 +165,17 @@ def propagate(nodes, batch, topk, seeds=(), *, tensor_axes=None, launches=(), sp
             rules[ident]["outputs"][0][i] = label
             rules[ident]["dependency"] = True
             symbols[t["tensor_id"]] = (i, label)
+    if query_len > 1:
+        # The runner flattens scheduled tokens. Present their axes in request units.
+        def scale(label):
+            if not isinstance(label, str):
+                return label
+            factor, _, suffix = label.partition("B")
+            return f"{int(factor or 1) * query_len}B{suffix}"
+
+        for rule in rules.values():
+            for shape in rule["inputs"] + rule["outputs"]:
+                shape[:] = [scale(label) for label in shape]
+        for key, (axis, label) in symbols.items():
+            symbols[key] = axis, scale(label)
     return rules

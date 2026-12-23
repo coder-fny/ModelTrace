@@ -1,1 +1,1 @@
-{"tp":2,"tp_rank":1,"dp":64,"ep":64,"rank":3}
+{"tp":2,"tp_rank":1,"dp":32,"ep":64,"rank":3,"enable_force_eplb":true}

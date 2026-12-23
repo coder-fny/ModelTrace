@@ -8,17 +8,16 @@
 
 ## 昇腾 A2 实机捕获
 
-[统一入口与并行配置](docs/ascend.md) 调用 vLLM Ascend NPUModelRunner，由原生 KV Cache 和 MetadataBuilder 准备文本 Decode。默认输出可由 chrome://tracing 加载的三行设备时间轴。算子等宽，Shape 在 Details 中。单卡模拟 EP 时，权重使用 BF16 dummy 参数，专家流量按均衡路由生成。
+[统一入口与并行配置](docs/ascend.md) 调用 vLLM Ascend NPUModelRunner，由原生 KV Cache 和 MetadataBuilder 分别准备文本 Prefill 和 Decode。默认输出可由 chrome://tracing 加载的三行设备时间轴。算子等宽，Shape 在 Details 中。原生入口保留模型的量化配置并使用 dummy 权重。TP2、DCP2 示例使用 Ascend 原生 MLA 和 LSE 合并，只在单卡模拟通信。并行 JSON 的 enable_force_eplb 控制 Ascend 强制轮转路由，仅用于分析。
 
 ```bash
 python3 -m model_trace.native --model demo-qwen2 --parallel examples/single.json --output trace_view.json
 
-# DSV4.1 Flash 的两张 Engram 表需要约 366 GiB 主机内存
-sh demo-dsv41/fetch-tokenizer.sh
-python3 -m model_trace.native --model demo-dsv41 --parallel examples/ep64.json \
-    --tokens 4 --context 129 --output flash.json --artifacts outputs/flash-runner
-op-model cases outputs/flash-runner/execution_graph.json --version 2 -o outputs/flash-runner/cases.json
-python3 -m examples.check_runner outputs/flash-runner
+python3 -m model_trace.native --model demo-dsv2-lite --parallel examples/dcp2.json --phase prefill --batch-size 4 --prompt-len 32 --output prefill.json
+python3 -m model_trace.native --model demo-dsv2-lite --parallel examples/dcp2.json --phase decode \
+    --tokens 4 --context 1024 --output dcp.json --artifacts outputs/dcp
+op-model cases outputs/dcp/execution_graph.json --version 2 -o outputs/dcp/cases.json
+python3 -m examples.check_runner outputs/dcp
 ```
 
 [原生 Forward 与交互式 Trace View](docs/ascend.md) 支持在装有 vLLM Ascend 的 A2 环境中执行两层 Qwen2 Decode，采集主机调用和设备任务。此入口实际使用 NPU。

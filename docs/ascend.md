@@ -1,4 +1,4 @@
-# A2 原生 Decode 与 Trace View
+# A2 原生 Prefill、Decode 与 Trace View
 
 在已分配的 A2 容器中，从仓库根目录运行。已验证 Python 3.11、PyTorch 2.13.0+cpu、torch-npu 2.13.0.post1、vLLM 0.34.0 和 vLLM Ascend c105d408。依赖 Ascend 插件内部接口。使用独立进程，初始化单 rank HCCL 并占用可见设备 0。输出目录需为空。
 
@@ -20,22 +20,43 @@ python3 -m model_trace.ascend --model demo-qwen2 --tokens 4 --context 128 --outp
 ```bash
 python3 -m model_trace.native --model demo-qwen2 --parallel examples/single.json
 python3 -m model_trace.native --model demo --parallel examples/ep32.json --output moe.json
-sh demo-dsv41/fetch-tokenizer.sh
-python3 -m model_trace.native --model demo-dsv41 --parallel examples/ep64.json \
-    --tokens 4 --context 129 --output flash.json --artifacts captures/flash
-op-model cases captures/flash/execution_graph.json --version 2 -o captures/flash/cases.json
-python3 -m examples.check_runner captures/flash
+python3 -m model_trace.native --model demo-dsv2-lite --parallel examples/dcp2.json --context 1024 --artifacts captures/r0 --output r0.json
+python3 -m model_trace.native --model demo-dsv2-lite --parallel examples/dcp2-rank1.json --context 1024 --artifacts captures/r1 --output r1.json
+for rank in r0 r1
+do
+  op-model cases captures/$rank/execution_graph.json --version 2 -o captures/$rank/cases.json
+done
+python3 -m examples.check_dcp captures/r0 captures/r1
+python3 -m model_trace.trace_view captures/r0 captures/r1 --output trace_view.json
+```
+
+### 独立采集 Prefill 和 Decode
+
+每次执行只运行一个阶段。默认 decode。--batch-size 与原有的 --tokens 都表示请求数。--prompt-len 表示每个新请求的 prompt token 数，默认 128。--context 表示 decode 之前已计算的历史长度，默认 129。prefill 从空缓存开始，decode 单独分配历史块。两次运行不传递 KV 内容，不模拟 PD 服务间的数据传输。
+
+```sh
+python3 -m model_trace.native --model demo-dsv2-lite --parallel examples/dcp2.json --batch-size 4 --phase prefill --prompt-len 32 --artifacts captures/p --output prefill.json
+python3 -m model_trace.native --model demo-dsv2-lite --parallel examples/dcp2.json --batch-size 4 --phase decode --context 31 --artifacts captures/d --output decode.json
+python3 -m model_trace.trace_view captures/p captures/d --output pd.json
 ```
 
 ### 原生 Runner 的执行范围
 
-`model_trace.native` 在独立进程中读取 Hugging Face 目录或 config.json。使用 BF16 dummy 权重，临时配置移除量化，保留原文件。文本 Decode 不运行视觉塔，不验证生成精度。部分模型需要额外文件，例如 [DSV4.1 Flash 官方配置](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash/resolve/master/config.json) 的 Engram 需要同版本 tokenizer。上面的脚本在联网环境执行一次，离线部署时将整个 demo-dsv41 目录复制到容器。两张 Engram 表在此配置下约占 366 GiB 主机内存。配置和 tokenizer 无需下载权重。
+`model_trace.native` 在独立进程中读取 Hugging Face 目录或 config.json。直接读取原始模型目录，采用 dtype=auto 与 dummy 权重，保留量化配置。若后端不支持该配置会报错。文本前向不运行视觉塔，不验证生成精度。部分模型需要额外文件，例如 [DSV4.1 Flash 官方配置](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash/resolve/master/config.json) 的 Engram 需要同版本 tokenizer。demo-dsv41/fetch-tokenizer.sh在联网环境执行一次，离线部署时将整个 demo-dsv41 目录复制到容器。两张 Engram 表在此配置下约占 366 GiB 主机内存。配置和 tokenizer 无需下载权重。
 
 1. 用 EngineArgs 创建配置，NPUWorker 初始化单卡运行时，vLLM 注册表选择模型和原生 Forward。
 2. 从 worker 读取 KV 规格及可用布局，按引擎的 layout、group、cache 规划流程为 KV 提供 2 GiB 预算。worker.initialize_from_config 初始化缓存和各组 MetadataBuilder。
-3. 使用原生 KVCacheManager 分配块，构造一次 SchedulerOutput，每个请求带有指定长度的已计算前缀并追加一个 token。NPUModelRunner.execute_model 生成设备输入、槽位和 Attention 元数据。kv_metadata.json 保存 Forward 中观察到的长度和槽位。捕获包括 Runner 准备阶段的设备工作，未执行历史 prefill，KV 内容不代表真实 prompt。
-4. 在 vLLM 注册 NPU 自定义算子时记录复合 Forward 的 Python 实现。对这些调用直接进入上游实现并重新启用 TorchDispatchMode，展开内部算子，不重复记录包装层。CANN profiler 负责采集设备任务。依赖镜像中的 vLLM 0.34 内部接口。
-5. 并行参数支持 tp、tp_rank、dp、ep、rank、pp、pp_rank、cp、cp_rank 和 sp。dp 默认为 ep，ep 必须整除 dp。tp_rank 为 TP 组内序号，rank 为逻辑 DP 编号。物理进程组大小为 1。虚拟 EP 通过 FusedMoEParallelConfig 分片，以 rank % ep 选择专家，在原生 AllGather dispatcher 入口用均衡本地专家编号模拟接收的 token 副本。保留本地路由算子、专家计算和合并。每次 dispatch 的 group_list 必须与场景一致。设备时间轴包含虚拟路由生成的本地张量运算，剔除 EVENT RECORD 和 EVENT WAIT。未执行 64 卡 HCCL，也不推断真实 token 倾斜或通信时延。仅支持对称负载。
+3. 使用原生 KVCacheManager 分配块，构造一次 SchedulerOutput，按请求调度完整 prompt 或一个 decode token。NPUModelRunner.execute_model 生成设备输入、槽位和 Attention 元数据。kv_metadata.json 保存 Forward 中观察到的长度和槽位。捕获包括 Runner 准备阶段的设备工作，未执行历史 prefill，KV 内容不代表真实 prompt。
+4. 自定义复合算子经 PyTorch dispatcher 调用。注册时为其原始实现添加观测范围，在内部重新启用 TorchDispatchMode，外层包装不重复计数。CANN profiler 采集设备任务。
+5. 单进程物理 HCCL 初始化后，Runner 构造前注册逻辑组。TP 使用对称副本。启用 EP 时 ep=tp×dp，省略 dp 时由 ep/tp 推导。rank 为 DP 序号，ep_rank=rank×tp+tp_rank。EP 选用 Ascend 原生 AllGather 通信路径，模拟 Gather 和 ReduceScatter，不运行多卡 MC2。门控和专家计算由上游执行。执行图中的 group_rows 来自实际 GMM group_list，底层缓冲区可能有未使用的行。
+6. 在并行 JSON 中设置 `"enable_force_eplb":true` 将开关传入 Ascend additional_config。默认关闭。开启时框架以确定性轮转方式覆盖门控产生的专家编号，适用于负载均衡分析，无法验证精度。单次 token 副本少于专家数时仍有空专家。Trace View 标题和算子 Details 保留该开关。
+
+### 原生 Decode Context Parallel
+
+[DeepSeek-V2-Lite 配置来源](https://modelscope.cn/models/deepseek-ai/DeepSeek-V2-Lite/resolve/master/config.json)。dcp 和 dcp_rank 分别是 cp 和 cp_rank 的别名。未开启 PCP 时 dcp 必须整除 tp，dcp_rank 由 tp_rank % dcp 决定。旧版手动缩短历史长度的 CP 路径已移除。当前验证范围是镜像 c105d408 的 MLA 单步解码。Qwen3.5-35B-A3B 在 TP4 DCP2 下被 Ascend 的 GQA 校验拒绝。
+
+- 原生 KVCacheManager 接收 dcp_world_size，保留全局请求长度和位置。AscendMlaDCPMetadataBuilder 生成交错分片和写入槽位。两个 rank 分别采集，单卡 AllToAll 将发往当前 rank 的切片作为各个对称发送方的贡献。仅替代逻辑通信组的同步等分交换。没有真实跨卡传输或真实对端的数据。
+- 关闭算子捕获钩子、保留 profiler 和相同虚拟通信后，rank 0 的设备任务名称与顺序逐项一致。检查脚本核对两侧历史长度之和、唯一写入位置、每层 LSE 与合并任务，并不验证推理数值。
 
 - 未指定 --artifacts 时只保留最终 JSON。指定后另存执行图与原始采集，供 OP-Model 联调。可用 `python3 -m model_trace.trace_view 目录1 目录2 --output trace_view.json` 离线合并多组采集。设备任务与外层算子可能多对一，无法推导的 Shape 标记为 unresolved。
 
@@ -59,16 +80,6 @@ python3 -m examples.check_ascend_cases outputs/a2
 - 权重和外部输入有独立节点。张量身份、底层存储、步幅、偏移、参数树、显式写入与返回树沿用[图 v1 约定](execution-graph.md)。同一存储的后续读取依赖最近的声明写入。没有导出张量内容。
 - Qwen2 的 Attention 按层读取实际 Decode 元数据和后端配置。Q/K/V 布局描述外层输入，缓存单独记录形状、分页表和槽位。vLLM 的 LayerName 保存为原始层名字符串。输出通过第 4 个输入写入，返回 null。隐式 KV 更新标在上下文中，未伪造参数边。
 - 联调检查逐条核对 OP-Model 引用、Attention 长度、层名、写入目标、后续依赖及设备任务。用例状态 needs_adapter 表示下游还需要独立执行适配器，structural 表示视图等结构操作。导出完整度与独立性能实测是不同的验收项。
-
-## A2 验证记录
-
-测试使用 ModelScope 的 deepseek-ai/DeepSeek-V4.1-Flash 配置，TP1、DP64、EP64、rank 3，本地 bs=4，context=129。以下数据对应单次 execute_model 的采集。
-
-- 原生 Attention、SWA、Indexer、State 四类 Builder 生成的 51 份 KV 元数据中，序列长度均为 130。48 份有非负槽位，另外 3 份 Compressor 环形状态不使用逐 token 槽位。
-- 40 层共 40 次 Sparse Flash MLA、80 次 GMM、8 次 Lightning Indexer。每层 6 个本地专家，每个专家 4 行。Indexer 层号与配置中的 index_source_layer_ids 一致。
-- 设备时间轴 2,631 项，36 项缺少直接关联的 dispatcher 算子，标记 unresolved。已关联任务显示 dispatcher 边界的形状。bs 由算子规则推导，未识别的维度保留采集值。
-- OP-Model v2 将 4,916 次调用归并成 453 个用例，拒绝 0 个。其中 442 个 needs_adapter，11 个 structural。联调检查逐条对照算子名、引用和依赖，没有执行单算子性能测试。
-- 同入口另测了仓库中的 Qwen2 单卡和 Qwen3 MoE EP32。新架构需由镜像原生支持，层定位使用配置中的深度与模块结构，候选得分相同时会报告歧义。虚拟通信适配的是 Ascend FusedMoE 的均衡接收路径，未覆盖任意自定义分布式后端。
 
 ## 层和模块归属
 
@@ -95,7 +106,7 @@ python3 -m examples.check_runner outputs/moe
 ```
 
 - 模块发现以重复容器、子模块编号、深度和文本分支为依据。结合类名、模块路径和调用范围推导语义。新模型若含多个同等候选，入口会明确报错。仅验证了当前镜像的原生文本解码，未覆盖任意远程模型实现。
-- 在单卡 worker 初始化后临时注册 TP 和专家 TP 组，以对称副本模拟 AllReduce、AllGather 和 ReduceScatter。TP2 × EP64 是两个独立逻辑维度，专家数按 EP 划分，专家内部矩阵再按 TP 分片。此处不模拟真实多机拓扑和通信带宽。进程退出前恢复原生组。
+- 在单卡 worker 初始化后临时注册 TP 和专家 TP 组，以对称副本模拟 AllReduce、AllGather 和 ReduceScatter。TP2 与 EP64 对应 DP32，专家按原生 EP 组分片。此处不模拟真实多机拓扑和通信带宽。进程退出前恢复原生组。
 - 单次采集按张量身份、存储视图、写目标和 Triton 参数传递批量轴，并保留已有算子规则。对融合调用的轴继承属于推断。仅有 Triton 参数时，Details 中的 triton_operands 不区分读写。未知或数据依赖维度可能保留采集值。第二次不同批量仅用于验证，运行时生成图无需两次采集。
 
 ## 分阶段采集与调用栈
@@ -110,8 +121,7 @@ python -m model_trace.native --model demo-qwen35-moe --parallel examples/pp2-las
 python -m model_trace.trace_view stage0 stage1 --output trace_view.json
 ```
 
-- PP 使用 vLLM 的 get_pp_indices 选择连续层。两次采集分别覆盖第 0–19 和 20–39 层，以文件传递 hidden_states 和 residual。后续阶段省略 --pp-input 时使用零张量。各阶段的步号从零开始，不表示流水线并发或通信时长。
-- CP 用 examples/cp2-first.json 和 examples/cp2.json 分别采集两个 rank。按连续区间均分历史 token，余数分给前几个 rank。全局历史 129 对应本地历史 65 和 64，各追加一个查询，原生 KV 元数据长度为 66 和 65。这里只模拟本地 decode 形状和缓存分配，位置从本地零点开始。没有跨卡 softmax 合并、全局位置恢复或递归状态交换，不能用于验证 CP 数值。
-- SP 用 examples/sp2.json 开启原生 MoE 序列并行。要求 sp 等于 tp，pp 为 1，bs 能被 sp 整除。按 tp_rank 分片，Attention 前聚合，输出后分片。虚拟 EP 在本地 dispatcher 注入均衡分片，跳过重复的 EP 聚合。bs=4 时本地 2 行，top-k=8 对应 16 行专家输入。bs=6 复验 2349 个 Decoder 调用的 4748 个符号形状和 1458 个固定形状通过。
+- PP 使用 vLLM 的 get_pp_indices 选择连续层。两次采集分别覆盖第 0–19 和 20–39 层，以文件传递 hidden_states 和 residual。后续阶段必须传入上游文件。各阶段步号从零开始。
+- SP 用 examples/sp2.json 开启原生 FlashComm1。要求 sp 等于 tp，pp 为 1，bs 能被 sp 整除。TP2、DP32、EP64、bs=4 时本地 2 行，EP 聚合到 128 行，top-k=8 的路由缓冲区为 1024 行。本 rank 的四个专家各处理 4 行。
 
 可对每个采集目录执行 `op-model cases execution_graph.json -o cases.json`，随后在仓库根目录运行 `python -m examples.check_runner 采集目录`。检查覆盖调用引用、KV 长度、分层和轨道对齐。needs_adapter 表示仍需单算子执行适配。

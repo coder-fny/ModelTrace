@@ -47,14 +47,24 @@ class ParallelTraceTest(unittest.TestCase):
         self.assertEqual([n["python_stack_id"] for n in rec.graph_nodes if "python_stack_id" in n], [0, 0])
 
     def test_partition(self):
-        spans = [Parallel(cp=3, cp_rank=i).scenario(4, 8)["history_range"] for i in range(3)]
-        self.assertEqual(spans, [[0, 3], [3, 6], [6, 8]])
+        for invalid in (dict(cp=2), dict(tp=4, cp=2, tp_rank=1, cp_rank=0)):
+            with self.assertRaises(ValueError):
+                Parallel(**invalid)
+        self.assertNotIn("local_context", Parallel(tp=2, cp=2).scenario(4, 1024))
         with self.assertRaises(ValueError):
             Parallel(pp=2, pp_rank=2)
         with self.assertRaises(ValueError):
             Parallel(sp=2, tp=2).scenario(3, 8, 256, 8)
         load = Parallel(sp=2, tp=2, ep=64, dp=64).scenario(4, 129, 256, 8)
         self.assertEqual(load["route"]["expert_tokens"], [4] * 4)
+
+    def test_exchange(self):
+        from model_trace.virtual import VirtualGroup
+        send = torch.arange(12).reshape(2, 6)
+        for rank in range(2):
+            output = torch.empty_like(send)
+            VirtualGroup(2, rank).exchange_into(output, send)
+            self.assertTrue(torch.equal(output, send[rank].expand_as(output)))
 
     def test_shard(self):
         node = dict(op="npu.npu_moe_init_routing_v2.default", module="layers.2.mlp.experts",

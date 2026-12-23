@@ -18,20 +18,21 @@ class VirtualTest(unittest.TestCase):
 
     def test_ep64(self):
         p = Parallel(dp=64, ep=64, rank=3)
-        counts = p.scenario(4, 129, 384, 6)["route"]["expert_tokens"]
-        g = VirtualGroup(64, 3)
-        ids = g.local_ids(torch.zeros(4, 6, dtype=torch.int32), counts)
-        self.assertEqual(sorted(ids.flatten().tolist()), sorted(list(range(18, 24))*4))
+        native = p.scenario(4, 129, 384, 6, native=True)
+        self.assertEqual(native["ep_rank"], 3)
+        self.assertNotIn("route", native)
+
+    def test_native_rank_includes_tp(self):
+        p = Parallel(tp=2, tp_rank=1, dp=32, ep=64, rank=3)
+        self.assertEqual(p.scenario(4, 129, 256, 8, native=True)["ep_rank"], 7)
         with self.assertRaises(ValueError):
-            g.local_ids(ids, [1])
+            Parallel(tp=2, dp=64, ep=64).scenario(4, 129, 256, 8, native=True)
 
     def test_rank_wrap_and_sparse_receives(self):
         p = Parallel(dp=128, ep=64, rank=127)
         route = p.scenario(1, 128, 384, 6)["route"]
-        g = VirtualGroup(64, p.rank % p.ep)
-        ids = g.local_ids(torch.zeros(1, 6, dtype=torch.int32), route["expert_tokens"])
-        self.assertEqual(ids.tolist(), [list(range(378, 384))])
-        self.assertEqual(sum(route["receive"]), ids.numel())
+        self.assertEqual(route["expert_tokens"], [1]*6)
+        self.assertEqual(sum(route["receive"]), 6)
 
     def test_invalid_group(self):
         for size, rank in ((0, 0), (2, -1), (2, 2)):

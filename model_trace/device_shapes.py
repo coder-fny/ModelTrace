@@ -57,6 +57,8 @@ def project(shapes, batch):
         if x == "B+1":
             return batch + 1
         factor, _, divisor = x.partition("B")
+        if divisor == "+1":
+            return int(factor or 1) * batch + 1
         value, remainder = divmod(int(factor or 1) * batch, int(divisor.lstrip("/") or 1))
         if remainder:
             raise ValueError("Batch does not divide evenly into sequence shards")
@@ -114,7 +116,7 @@ def flash_shapes(node, batch, topk=6):
     return dict(inputs=inputs, outputs=outputs)
 
 
-def runner_shapes(node, batch, topk, sp=1):
+def runner_shapes(node, batch, topk, sp=1, dp=1):
     """Preserve dispatcher operand order, including linear weights and KV capacity."""
     op = node["op"].split(".")[1]
     inputs = [e["tensor"]["shape"].copy() for e in node["inputs"]]
@@ -128,12 +130,17 @@ def runner_shapes(node, batch, topk, sp=1):
     shard = sp > 1 and ("mlp" in path or path[-1].endswith("norm")) and "shared_expert" not in path
     local = batch // sp if shard else batch
 
+    gathered = dp > 1 and "experts" in path
+    if gathered and op in ("npu_moe_gating_top_k", "npu_moe_init_routing_v2", "npu_grouped_matmul",
+                           "npu_swiglu", "npu_moe_token_unpermute", "abs"):
+        local = batch * dp
+
     def mark(values, axis=0, copies=False):
         for dims in values:
             if len(dims) <= axis:
                 continue
             if dims[axis] == local:
-                dims[axis] = f"B/{sp}" if shard else "B"
+                dims[axis] = f"{dp}B" if local > batch else f"B/{sp}" if local < batch else "B"
             elif copies and dims[axis] == local * topk:
                 from fractions import Fraction
                 scale = Fraction(local * topk, batch)
@@ -141,7 +148,17 @@ def runner_shapes(node, batch, topk, sp=1):
                 if scale.denominator != 1:
                     dims[axis] += f"/{scale.denominator}"
 
-    if sp > 1 and op in ("all_gather", "reduce_scatter", "ascend_sp_reduce_scatter_impl",
+    if node.get("force_eplb"):
+        # Ascend constructs one cached ID per expanded token in the routing table.
+        local = batch * dp
+        mark(inputs + outputs, copies=True)
+    elif gathered and op in ("cat", "maybe_all_gather_and_maybe_unpad", "maybe_pad_and_reduce"):
+        for dims in inputs + outputs:
+            if dims and dims[0] == batch * dp:
+                dims[0] = f"{dp}B"
+            elif dims and dims[0] == local:
+                dims[0] = f"B/{sp}" if shard else "B"
+    elif sp > 1 and op in ("all_gather", "reduce_scatter", "ascend_sp_reduce_scatter_impl",
                           "sequence_parallel_chunk_impl"):
         for dims in inputs[:1] + outputs:
             if dims and dims[0] in (batch, batch // sp):
@@ -151,6 +168,16 @@ def runner_shapes(node, batch, topk, sp=1):
         mark(inputs + outputs, copies=True)
     elif shard and op == "view" and inputs == outputs:
         mark(inputs + outputs)
+    elif node.get("mla_prefill") and op == "empty" and outputs:
+        # Native MLA prefill allocates TND output and head-major LSE scratch.
+        mark(outputs, axis=1 if len(outputs[0]) == 2 else 0)
+    elif "mla_attn" in path and op in ("contiguous", "zeros", "expand", "slice"):
+        mark(inputs + outputs)
+    elif op in ("npu_fused_infer_attention_score_v2", "npu_fused_infer_attention_score"):
+        mark(inputs[:1] + outputs)
+        table = node.get("kwargs", {}).get("block_table", {})
+        if isinstance(table, dict) and "edge" in table:
+            mark([inputs[table["edge"]]])
     elif op in ("npu_gemma_rms_norm", "npu_add_rms_norm", "npu_moe_gating_top_k"):
         mark(inputs[:2 if op == "npu_add_rms_norm" else 1] + outputs)
     elif op in ("unquantized_gemm", "linear", "mm", "matmul", "npu_transpose_batchmatmul",
@@ -204,7 +231,8 @@ def device_case(case):
         axes = {}
         rules = propagate(case["nodes"], case["tokens"], case.get("topk", 1),
                           case.get("batch_inputs", ()), tensor_axes=axes, sp=case.get("parallel", {}).get("sp", 1),
-                          launches=case.get("triton_launches", ()))
+                          dp=case["parallel"]["dp"] if case.get("native_routing") and case.get("virtual_ep") else 1,
+                          query_len=case.get("query_len", 1), launches=case.get("triton_launches", ()))
     roles = module_roles(case["nodes"], case.get("topk", 1) > 1)
     tasks = []
     for i, t in enumerate(case["tasks"]):
@@ -249,6 +277,14 @@ def device_case(case):
                 axis = axes.get(meta["tensor_id"])
                 if axis and axis[0] < len(shape):
                     shape[axis[0]] = axis[1]
+                if launch := scope.get("MTTriton"):
+                    if launch.endswith(".sfa_dcp_merge._fused_merge_kernel"):
+                        dim = 1 if arg in ("out_ptr", "lse_ptr") else 0
+                        if arg in ("out_ptr", "lse_ptr", "result_ptr") and shape[dim] == case["tokens"]:
+                            shape[dim] = "B"
+                    if launch.endswith(".sfa_dcp_exchange._pack_token_peer") and arg == "output_words_ptr":
+                        if shape[0] == case["tokens"]:
+                            shape[0] = "B"
                 operands[arg] = shape
         stack_id = node.get("python_stack_id")
         stack_source = "dispatcher"
@@ -258,15 +294,21 @@ def device_case(case):
         stack = case["python_stacks"][stack_id] if stack_id is not None else None
         fallback = roles.get(t["parent"])
         path = scope.get("MTModule", node.get("module", ""))
+        if fallback == "MoE" and ".mlp" in path:
+            mlp = path.split(".mlp", 1)[0] + ".mlp"
+            if case.get("module_roles", {}).get(mlp) == "MLP":
+                fallback = "MLP"
         if fallback not in ("Norm", "Embedding", "mHC", "Indexer", "Compressor", "Linear Attention", "MoE"):
             fallback = case.get("module_roles", {}).get(path, fallback)
         role = scoped_role(scope, name, fallback, case.get("topk", 1) > 1)
         tasks.append(dict(index=len(tasks), name=name, ts=t["ts"], dur=t["dur"],
+                          op_context=node.get("op_context"),
                           python_stack=stack, stack_source=stack_source, dispatch_id=t["parent"], module=role, scope=scope, operands=operands, op=node.get("op"), label=label, stream=t["stream"], kind=t["kind"],
                           layer=scope.get("MTLayer", node.get("layer", "NPU")), inputs=t["inputs"],
                           copy="COPY" in name.upper() or "MEMCPY" in name.upper(),
                           rule=rule))
-    return dict(model=case.get("model"), virtual_ep=case.get("virtual_ep", False), parallel=case.get("parallel", {}), device=case.get("device"), tokens=case.get("tokens", 1),
+    return dict(model=case.get("model"), native_routing=case.get("native_routing", False),
+                virtual_ep=case.get("virtual_ep", False), parallel=case.get("parallel", {}), device=case.get("device"), tokens=case.get("tokens", 1),
                 context=case.get("context"), dtype=case.get("dtype", "FP16"),
                 flash=case.get("flash_replay", case.get("flash_ep64", False)), sparse=case.get("sparse", False), tasks=tasks)
 

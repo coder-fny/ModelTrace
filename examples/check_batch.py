@@ -16,7 +16,9 @@ def check(reference, validation):
     if a["tokens"] == b["tokens"]:
         raise ValueError("Choose two different batch sizes")
     rules = propagate(a["nodes"], a["tokens"], a["topk"], a.get("batch_inputs", ()),
-                      sp=a["parallel"].get("sp", 1), launches=a.get("triton_launches", ()))
+                      sp=a["parallel"].get("sp", 1),
+                      dp=a["parallel"]["dp"] if a.get("native_routing") and a.get("virtual_ep") else 1,
+                      query_len=a.get("query_len", 1), launches=a.get("triton_launches", ()))
 
     def decoder(case):
         return (n for n in case["nodes"] if n["layer"].startswith("Layer "))

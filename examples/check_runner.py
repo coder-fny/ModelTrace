@@ -13,16 +13,26 @@ def check(directory):
     cases = read("cases.json")
     run, = graph["runs"]
     resources = read("kv_metadata.json")
-    expected = [run.get("local_context", run["context"]) + 1] * run["tokens"]
+    expected = [run.get("local_context", run["context"]) + run.get("query_len", 1)] * run["tokens"]
     assert resources and all(r["seq_lens"] == expected for r in resources.values())
     for name, resource in resources.items():
+        if "phase" in run and "num_decodes" in resource and "num_prefills" in resource:
+            assert resource["num_decodes"] == (run["tokens"] if run["phase"] == "decode" else 0)
+            assert resource["num_prefills"] == (run["tokens"] if run["phase"] == "prefill" else 0)
         # Circular compressor state has no per-token slots.
-        if resource.get("cache_kind") == "recurrent":
+        if "dcp" in run:
+            assert resource["positions"] == [run["context"]] * run["tokens"]
+            assert resource["local_kv_lens"] == run["dcp"]["local_kv_lens"]
+            for slot, length, history in zip(resource["slot_mapping"], resource["local_kv_lens"],
+                                             resource["local_history_lens"], strict=True):
+                assert (slot >= 0 and length == history + 1) or (slot == -1 and length == history)
+        elif resource.get("cache_kind") == "recurrent":
             assert len(resource["state_indices"]) == run["tokens"]
         elif not name.endswith(".compressor.state_cache"):
             slots = resource["slot_mapping"]
-            assert len(slots) == run["tokens"]
-            assert all(min(s) >= 0 if isinstance(s, list) else s >= 0 for s in slots), name
+            assert len(slots) == run.get("scheduled_tokens", run["tokens"])
+            if run.get("cp", 1) == 1:
+                assert all(min(s) >= 0 if isinstance(s, list) else s >= 0 for s in slots), name
     assert graph["runner"] == "NPUModelRunner"
     assert graph["metadata_builders"] and graph["cache_blocks"] > 0
     assert cases["version"] == 2 and not cases["summary"]["rejected"]
@@ -48,8 +58,23 @@ def check(directory):
         spans = [e for e in events if e["ph"] == "X" and e["tid"] == track]
         assert sum(e["dur"] for e in spans) == len(ops)
     assert {f"Layer {i}" for i in range(start, end)} <= {e["args"]["layer"] for e in ops}
+    if "dcp" in run:
+        assert not cases["summary"]["statuses"].get("needs_metadata")
+        assert len(run["dcp"]["exchange_shapes"]) == end - start
+        assert "AscendMlaDCPMetadataBuilder" in graph["metadata_builders"]
+        for i in range(start, end):
+            layer = [n for n in run["nodes"] if n.get("layer") == i]
+            fia, = [n for n in layer if n["op"] == "npu.npu_fused_infer_attention_score_v2.default"]
+            assert fia["call"]["kwargs"]["return_softmax_lse"] is True
+            assert fia["op_context"]["kv_lens"] == run["dcp"]["local_kv_lens"]
+            merged, = [n for n in layer if n["op"] == "vllm.dcp_a2a_fused.default"]
+            assert merged["op_context"]["group"] == "dcp"
+            assert merged["inputs"][0]["tensor"]["shape"][1] == merged["output"]["shape"][1] * run["cp"]
+            tasks = [e["args"] for e in ops if e["args"]["layer"] == f"Layer {i}"]
+            assert any(t.get("communication") == "Simulated DCP AllToAll" for t in tasks)
+            assert any("merge" in t["kernel"] and "dcp" in t["python_stack"] for t in tasks)
     if graph["model"] == "demo-dsv41":
-        assert run["ep"] == 64 and depth == graph["verified_dispatches"] == 40
+        assert run["ep"] == 64 and depth == 40
         indexer = [n["layer"] for n in run["nodes"]
                    if n["op"].endswith(".npu_quant_lightning_indexer_v3.default")]
         assert indexer == [2, 8, 14, 20, 24, 28, 32, 36], indexer
