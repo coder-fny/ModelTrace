@@ -34,10 +34,21 @@ class RuntimeTests(unittest.TestCase):
         tasks = [dict(ts=ts, dur=3.25, stream=stream, kind="KERNEL", name="GMM",
                       parent=0, launch=None, inputs=[]) for ts,stream in [(5,2),(6,3)]]
         case = device_case(dict(nodes=[node], tasks=tasks, tokens=4, topk=8))
-        a,b = [t for t in profile([case])["traceEvents"] if t["ph"]=="X"]
+        a,b = [t for t in profile([case])["traceEvents"] if t.get("cat")=="NPU"]
         self.assertEqual((a["ts"], b["ts"], b["dur"]), (0,1,1))
         self.assertEqual(a["tid"], b["tid"])
         self.assertEqual(a["name"], "GMM")
         self.assertNotEqual(a["args"]["stream"], b["args"]["stream"])
         self.assertEqual(a["args"]["inputs"], "[8*bs, 256] [4, 256, 128] [4]")
         self.assertEqual(a["args"]["outputs_actual"], "[32, 128]")
+
+        case["tasks"] = [dict(a_task, layer=f"Layer {i}") for i, a_task in
+                         zip((0, 0, 1, 0), case["tasks"] * 2)]
+        events = profile([case])["traceEvents"]
+        spans = [t for t in events if t.get("cat") == "Layer"]
+        ops = [t for t in events if t.get("cat") == "NPU"]
+        self.assertEqual([(t["name"], t["ts"], t["dur"]) for t in spans],
+                         [("Layer 0", 0, 2), ("Layer 1", 2, 1), ("Layer 0", 3, 1)])
+        self.assertEqual([(t["tid"], t["ts"], t["dur"]) for t in ops],
+                         [(2, i, 1) for i in range(4)])
+        self.assertEqual({t["tid"] for t in spans}, {1})

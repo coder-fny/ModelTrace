@@ -1,4 +1,4 @@
-"""Chrome Trace Event export. One equal-width step per NPU task, one track per layer."""
+"""Chrome Trace Event export. One equal-width step per NPU task, aligned layer and operator tracks."""
 import json
 from pathlib import Path
 from model_trace.device_shapes import project
@@ -26,18 +26,20 @@ def profile(cases):
         if parallel:
             title += " | " + " ".join(f"{k.upper()}={v}" for k,v in parallel.items())
         events.append(dict(ph="M", pid=pid, tid=0, name="process_name", args=dict(name=title)))
-        tracks = {}
-        positions = {}
+        for tid, label in ((1, "Layers"), (2, "Operators")):
+            events.append(dict(ph="M", pid=pid, tid=tid, name="thread_name",
+                               args=dict(name=label)))
+            events.append(dict(ph="M", pid=pid, tid=tid, name="thread_sort_index",
+                               args=dict(sort_index=tid)))
+        span = None
         for order, task in enumerate(tasks):
             stream = task["stream"]
             layer = task["layer"]
-            if layer not in tracks:
-                tid = tracks[layer] = len(tracks)+1
-                positions[layer] = 0
-                events.append(dict(ph="M", pid=pid, tid=tid, name="thread_name",
-                                   args=dict(name=layer)))
-                events.append(dict(ph="M", pid=pid, tid=tid, name="thread_sort_index",
-                                   args=dict(sort_index=tid)))
+            # Preserve launch order even if a layer reappears on another stream.
+            if span is None or span["name"] != layer:
+                span = dict(ph="X", pid=pid, tid=1, cat="Layer", name=layer, ts=order, dur=0)
+                events.append(span)
+            span["dur"] += 1
             rule = task["rule"]
             args = dict(bs=batch, order=order, layer=task["layer"], kernel=task["name"],
                         operator=task["op"], stream=stream, dispatch_id=task["dispatch_id"],
@@ -51,11 +53,10 @@ def profile(cases):
             name = task["label"]
             if task["op"] == "npu.npu_grouped_matmul.default":
                 name = {"up": "GMM Up", "down": "GMM Down"}.get(name, "GMM")
-            events.append(dict(ph="X", pid=pid, tid=tracks[layer], cat="NPU",
-                               name=name, ts=positions[layer], dur=1, args=args))
-            positions[layer] += 1
+            events.append(dict(ph="X", pid=pid, tid=2, cat="NPU",
+                               name=name, ts=order, dur=1, args=args))
     return dict(traceEvents=events, displayTimeUnit="ms",
-                timing="Ordinal only. One step per NPU task within each layer. No measured latency.")
+                timing="Ordinal only. One step per NPU task across all layers. No measured latency.")
 
 
 def write(output, cases):
