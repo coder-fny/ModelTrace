@@ -13,7 +13,7 @@ def check(directory):
     cases = read("cases.json")
     run, = graph["runs"]
     resources = read("kv_metadata.json")
-    expected = [run["context"] + 1] * run["tokens"]
+    expected = [run.get("local_context", run["context"]) + 1] * run["tokens"]
     assert resources and all(r["seq_lens"] == expected for r in resources.values())
     for name, resource in resources.items():
         # Circular compressor state has no per-token slots.
@@ -40,13 +40,14 @@ def check(directory):
             calls[n["id"]] = n["op"]
     assert refs == calls
     depth = graph["model_config"]["num_hidden_layers"]
+    start, end = run.get("layer_range", (0, depth))
     events = read("trace_view.json")["traceEvents"]
     ops = [e for e in events if e["ph"] == "X" and e["tid"] == 3]
     assert all(e["dur"] == 1 and e["ts"] == i for i, e in enumerate(ops))
     for track in (1, 2):
         spans = [e for e in events if e["ph"] == "X" and e["tid"] == track]
         assert sum(e["dur"] for e in spans) == len(ops)
-    assert {f"Layer {i}" for i in range(depth)} <= {e["args"]["layer"] for e in ops}
+    assert {f"Layer {i}" for i in range(start, end)} <= {e["args"]["layer"] for e in ops}
     if graph["model"] == "demo-dsv41":
         assert run["ep"] == 64 and depth == graph["verified_dispatches"] == 40
         indexer = [n["layer"] for n in run["nodes"]
@@ -55,7 +56,7 @@ def check(directory):
         if any("scope" in e["args"] for e in ops):
             layer_spans = [e["name"] for e in events if e.get("cat") == "Layer"
                            and e["name"].startswith("Layer ")]
-            assert layer_spans == [f"Layer {i}" for i in range(depth)]
+            assert layer_spans == [f"Layer {i}" for i in range(start, end)]
             roles = {"_quantize_indexer_query_kernel": "Indexer",
                      "_prepare_indexer_indices_kernel": "Indexer",
                      "_pool_kernel": "Compressor",
@@ -77,8 +78,8 @@ def check(directory):
                 assert hits[name] == [f"Layer {i}" for i in expected], hits
         for op, count in (("npu_sparse_flash_mla", 1), ("npu_grouped_matmul", 2)):
             hits = Counter(n["layer"] for n in run["nodes"] if f".{op}." in n["op"])
-            assert hits == Counter({i: count for i in range(depth)}), hits
-    print(graph["metadata_builders"], depth, "layers,", len(ops), "tasks,", cases["summary"])
+            assert hits == Counter({i: count for i in range(start, end)}), hits
+    print(graph["metadata_builders"], end - start, "layers,", len(ops), "tasks,", cases["summary"])
 
 
 if __name__ == "__main__":

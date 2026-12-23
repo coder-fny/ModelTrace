@@ -52,7 +52,7 @@ class VirtualGroup:
         rows = [i for r in range(max(counts, default=0))
                 for i, count in enumerate(counts) if r < count]
         if len(rows) != ids.numel():
-            raise ValueError("Uneven rank load requires variable-size dispatch")
+            raise ValueError(f"Unexpected dispatch size: {ids.shape=}, {counts=}")
         return ids.new_tensor(rows).view_as(ids) + self.rank_in_group * len(counts)
 
 
@@ -94,4 +94,51 @@ def tensor_parallel(cfg, parallel):
             raise RuntimeError("Virtual TP group already registered")
         ps._groups[group.unique_name] = weakref.ref(group)
         stack.callback(ps._groups.pop, group.unique_name, None)
+        yield
+
+
+class PipelineGroup(VirtualGroup):
+    @property
+    def is_first_rank(self):
+        return self.rank_in_group == 0
+
+    @property
+    def is_last_rank(self):
+        return self.rank_in_group == self.world_size - 1
+
+
+class SingleStepRelay:
+    """No previous sample or speculative auxiliary outputs in a single decode."""
+
+    def configure_aux_hidden_state_relay(self, model):
+        pass
+
+    def get_prev_sampled_outputs(self):
+        return None
+
+    def relay_aux_hidden_states(self, incoming, outgoing):
+        return outgoing
+
+
+@contextmanager
+def partition_worker(cfg, runner, parallel):
+    from unittest.mock import patch
+    from vllm.distributed import parallel_state as ps
+
+    with ExitStack() as stack:
+        if parallel.sp > 1:
+            # Balanced virtual EP already supplies the received shard at dispatch.
+            # A second EP gather would duplicate the rows before expert routing.
+            from vllm_ascend.ops.fused_moe.prepare_finalize import PrepareAndFinalizeWithAllGather
+            stack.enter_context(patch.object(PrepareAndFinalizeWithAllGather,
+                                             "_use_ep_sequence_parallel", lambda self: False))
+            stack.enter_context(patch.object(type(cfg.parallel_config), "use_sequence_parallel_moe",
+                                             property(lambda self: True)))
+        if parallel.pp > 1:
+            group = PipelineGroup(parallel.pp, parallel.pp_rank)
+            stack.enter_context(patch.object(ps, "_PP", group))
+            stack.enter_context(patch.object(cfg.parallel_config, "pipeline_parallel_size", parallel.pp))
+            for field, value in (("use_pp", True), ("is_first_pp_rank", group.is_first_rank),
+                                 ("is_last_pp_rank", group.is_last_rank), ("pp_handler", SingleStepRelay())):
+                stack.enter_context(patch.object(runner, field, value))
         yield

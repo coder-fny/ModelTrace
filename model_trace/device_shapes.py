@@ -51,8 +51,17 @@ def symbolic(task, batch):
 
 
 def project(shapes, batch):
-    return [[batch+1 if x == "B+1" else int(x[:-1] or 1) * batch if isinstance(x, str) else x for x in shape]
-            for shape in shapes]
+    def resolve(x):
+        if not isinstance(x, str):
+            return x
+        if x == "B+1":
+            return batch + 1
+        factor, _, divisor = x.partition("B")
+        value, remainder = divmod(int(factor or 1) * batch, int(divisor.lstrip("/") or 1))
+        if remainder:
+            raise ValueError("Batch does not divide evenly into sequence shards")
+        return value
+    return [[resolve(x) for x in shape] for shape in shapes]
 
 
 def flash_shapes(node, batch, topk=6):
@@ -105,7 +114,7 @@ def flash_shapes(node, batch, topk=6):
     return dict(inputs=inputs, outputs=outputs)
 
 
-def runner_shapes(node, batch, topk):
+def runner_shapes(node, batch, topk, sp=1):
     """Preserve dispatcher operand order, including linear weights and KV capacity."""
     op = node["op"].split(".")[1]
     inputs = [e["tensor"]["shape"].copy() for e in node["inputs"]]
@@ -115,16 +124,36 @@ def runner_shapes(node, batch, topk):
     if not inputs and not outputs:
         return None
 
+    path = node.get("module", "").split(".")
+    shard = sp > 1 and ("mlp" in path or path[-1].endswith("norm")) and "shared_expert" not in path
+    local = batch // sp if shard else batch
+
     def mark(values, axis=0, copies=False):
         for dims in values:
             if len(dims) <= axis:
                 continue
-            if dims[axis] == batch:
-                dims[axis] = "B"
-            elif copies and dims[axis] == batch * topk:
-                dims[axis] = f"{topk}B"
+            if dims[axis] == local:
+                dims[axis] = f"B/{sp}" if shard else "B"
+            elif copies and dims[axis] == local * topk:
+                from fractions import Fraction
+                scale = Fraction(local * topk, batch)
+                dims[axis] = (str(scale.numerator) if scale.numerator != 1 else "") + "B"
+                if scale.denominator != 1:
+                    dims[axis] += f"/{scale.denominator}"
 
-    if op in ("unquantized_gemm", "linear", "mm", "matmul", "npu_transpose_batchmatmul",
+    if sp > 1 and op in ("all_gather", "reduce_scatter", "ascend_sp_reduce_scatter_impl",
+                          "sequence_parallel_chunk_impl"):
+        for dims in inputs[:1] + outputs:
+            if dims and dims[0] in (batch, batch // sp):
+                dims[0] = "B" if dims[0] == batch else f"B/{sp}"
+    elif op in ("lift_fresh", "detach_", "view_as") and "experts" in path and inputs and inputs[0] == [local * topk]:
+        # Flattened expert IDs produced by the virtual dispatch boundary.
+        mark(inputs + outputs, copies=True)
+    elif shard and op == "view" and inputs == outputs:
+        mark(inputs + outputs)
+    elif op in ("npu_gemma_rms_norm", "npu_add_rms_norm", "npu_moe_gating_top_k"):
+        mark(inputs[:2 if op == "npu_add_rms_norm" else 1] + outputs)
+    elif op in ("unquantized_gemm", "linear", "mm", "matmul", "npu_transpose_batchmatmul",
               "npu_rms_norm", "npu_clipped_swiglu", "npu_hc_pre_v3"):
         mark(inputs[:1])
         mark(outputs)
@@ -174,7 +203,8 @@ def device_case(case):
         from model_trace.symbols import propagate
         axes = {}
         rules = propagate(case["nodes"], case["tokens"], case.get("topk", 1),
-                          case.get("batch_inputs", ()), tensor_axes=axes, launches=case.get("triton_launches", ()))
+                          case.get("batch_inputs", ()), tensor_axes=axes, sp=case.get("parallel", {}).get("sp", 1),
+                          launches=case.get("triton_launches", ()))
     roles = module_roles(case["nodes"], case.get("topk", 1) > 1)
     tasks = []
     for i, t in enumerate(case["tasks"]):
@@ -220,13 +250,19 @@ def device_case(case):
                 if axis and axis[0] < len(shape):
                     shape[axis[0]] = axis[1]
                 operands[arg] = shape
+        stack_id = node.get("python_stack_id")
+        stack_source = "dispatcher"
+        if "launch_id" in scope and case.get("triton_stack_ids"):
+            stack_id = case["triton_stack_ids"][scope["launch_id"]]
+            stack_source = "triton"
+        stack = case["python_stacks"][stack_id] if stack_id is not None else None
         fallback = roles.get(t["parent"])
         path = scope.get("MTModule", node.get("module", ""))
-        if fallback not in ("mHC", "Indexer", "Compressor", "Linear Attention", "MoE"):
+        if fallback not in ("Norm", "Embedding", "mHC", "Indexer", "Compressor", "Linear Attention", "MoE"):
             fallback = case.get("module_roles", {}).get(path, fallback)
         role = scoped_role(scope, name, fallback, case.get("topk", 1) > 1)
         tasks.append(dict(index=len(tasks), name=name, ts=t["ts"], dur=t["dur"],
-                          dispatch_id=t["parent"], module=role, scope=scope, operands=operands, op=node.get("op"), label=label, stream=t["stream"], kind=t["kind"],
+                          python_stack=stack, stack_source=stack_source, dispatch_id=t["parent"], module=role, scope=scope, operands=operands, op=node.get("op"), label=label, stream=t["stream"], kind=t["kind"],
                           layer=scope.get("MTLayer", node.get("layer", "NPU")), inputs=t["inputs"],
                           copy="COPY" in name.upper() or "MEMCPY" in name.upper(),
                           rule=rule))

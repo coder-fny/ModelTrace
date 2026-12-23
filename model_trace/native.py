@@ -16,6 +16,8 @@ def main():
     p.add_argument("--artifacts", type=Path, help="Keep raw capture and execution_graph.json for OP-Model")
     p.add_argument("--tokens", type=int, default=4)
     p.add_argument("--context", type=int, default=129)
+    p.add_argument("--pp-input", type=Path, help="Read previous stage intermediate tensors (safetensors)")
+    p.add_argument("--pp-output", type=Path, help="Save intermediate tensors for the next stage")
     args = p.parse_args()
     target = args.output
     if target.suffix != ".json" or target.exists():
@@ -34,6 +36,10 @@ def capture(args, p):
     raw = json.loads(args.parallel.read_text())
     raw.setdefault("dp", raw.get("ep", 1))
     args.parallel = Parallel(**raw)
+    if args.pp_input and not args.parallel.pp_rank:
+        p.error("First pipeline stage has no incoming tensors")
+    if args.pp_output and (args.parallel.pp_rank == args.parallel.pp - 1 or args.pp_output.exists()):
+        p.error("Choose a non-final pipeline stage and an unused PP output path")
     path = args.model / "config.json" if args.model.is_dir() else args.model
     if path.name != "config.json":
         p.error("Expected a Hugging Face directory or config.json")

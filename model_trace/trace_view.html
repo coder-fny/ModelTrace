@@ -38,7 +38,7 @@ Object.assign(groups,{'压缩与索引':'#aa542e'});
 const group=t=>/MLA|SWA|KV Write/.test(t.label)?'注意力 / KV':/Indexer|Idx Sort|Quant|C2 Pool/.test(t.label)?'压缩与索引':t.copy?'数据拷贝':/MatMul|addmm|matmul/i.test(t.name)?'矩阵乘':/rope/i.test(t.name)?'位置编码':/attention|cache/i.test(t.name)?'注意力 / KV':/norm/i.test(t.name)?'归一化':'激活 / 嵌入';
 const add=(p,tag,text,cls='')=>{let v=document.createElement(tag);v.textContent=text;v.className=cls;p.append(v);return v};
 const label=t=>(base.flash&&t.label==="down"?"GMM Down":labels[t.label]||t.label), num=t=>String(t.index+1).padStart(2,'0');
-function shapes(arr,b){return arr?.length?arr.map(s=>'['+s.map(x=>typeof x==='string'&&b?(x==='B+1'?b+1:parseInt(x.slice(0,-1)||1)*b):x).join('×')+']').join('  '):'—'}
+function shapes(arr,b){return arr?.length?arr.map(s=>'['+s.map(x=>typeof x==='string'&&b?(x==='B+1'?b+1:Number(x.split('B')[0]||1)*b/Number(x.split('/')[1]||1)):x).join('×')+']').join('  '):'—'}
 function io(t,b){return [shapes(t.rule?.inputs||(b===base.tokens?t.inputs:null),b),shapes(t.rule?.outputs,b)]}
 let base,selected,batch,visible=[];
 function init(i){

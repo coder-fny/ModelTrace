@@ -101,11 +101,20 @@ def load_case(directory):
                 target = data["nodes"][node["dispatch_id"]]
                 if target["op"] != node["op"]:
                     raise ValueError("Execution graph does not match dispatcher capture")
+                target["python_stack_id"] = node.get("python_stack_id")
                 target["args"] = node.get("call", {}).get("args", [])
                 target["module"] = node.get("module", "")
         data["parallel"] = {k: run.get(k, 1) for k in ("tp", "dp", "ep", "rank")}
         if run.get("tp", 1) > 1:
             data["parallel"]["tp_rank"] = run["tp_rank"]
+        for dim in ("pp", "cp", "sp"):
+            if run.get(dim, 1) > 1:
+                data["parallel"][dim] = run[dim]
+                if dim != "sp":
+                    data["parallel"][dim + "_rank"] = run[dim + "_rank"]
+        if run.get("cp", 1) > 1:
+            data["parallel"]["local_context"] = run["local_context"]
+            data["parallel"]["history_range"] = run["history_range"]
         data["topk"] = root.get("model_config", {}).get("num_experts_per_tok") or 1
     return summarize(data, json.loads((directory / "trace.json").read_text()))
 

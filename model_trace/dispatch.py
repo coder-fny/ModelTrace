@@ -30,6 +30,22 @@ class DispatchRecorder(TorchDispatchMode):
         self.records = []
         self.layer = "Input"
         self.modules = []
+        self.stacks = {}
+        self.capture_stacks = False
+
+    def stack_id(self):
+        """Intern Python frames without retaining frames, arguments or source text."""
+        import sys
+        frame = sys._getframe(2)
+        frames = []
+        while frame is not None:
+            code = frame.f_code
+            path = code.co_filename.split("/site-packages/")[-1]
+            if code.co_name != "__torch_dispatch__":
+                frames.append(f"{path}:{frame.f_lineno} in {code.co_name}")
+            frame = frame.f_back
+        stack = "\n".join(frames)
+        return self.stacks.setdefault(stack, len(self.stacks))
 
     @contextmanager
     def layers(self, layers, *, scopes=False):
@@ -139,6 +155,8 @@ class DispatchRecorder(TorchDispatchMode):
             row["module"] = self.modules[-1]
         if self.layer.startswith("Layer "):
             row["layer"] = int(self.layer.split()[1])
+        if self.capture_stacks:
+            row["python_stack_id"] = self.stack_id()
         self.graph_nodes.append(row)
         self.records.append(dict(id=index, op=op, layer=self.layer, inputs=legacy_inputs,
                                  writes=legacy_writes, weights=[w["name"] for w in weights],

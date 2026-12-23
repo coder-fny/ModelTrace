@@ -35,7 +35,7 @@ python3 -m examples.check_runner captures/flash
 2. 从 worker 读取 KV 规格及可用布局，按引擎的 layout、group、cache 规划流程为 KV 提供 2 GiB 预算。worker.initialize_from_config 初始化缓存和各组 MetadataBuilder。
 3. 使用原生 KVCacheManager 分配块，构造一次 SchedulerOutput，每个请求带有指定长度的已计算前缀并追加一个 token。NPUModelRunner.execute_model 生成设备输入、槽位和 Attention 元数据。kv_metadata.json 保存 Forward 中观察到的长度和槽位。捕获包括 Runner 准备阶段的设备工作，未执行历史 prefill，KV 内容不代表真实 prompt。
 4. 在 vLLM 注册 NPU 自定义算子时记录复合 Forward 的 Python 实现。对这些调用直接进入上游实现并重新启用 TorchDispatchMode，展开内部算子，不重复记录包装层。CANN profiler 负责采集设备任务。依赖镜像中的 vLLM 0.34 内部接口。
-5. 并行参数支持 tp、tp_rank、dp、ep 和 rank。dp 默认为 ep，ep 必须整除 dp。tp_rank 为 TP 组内序号，rank 为逻辑 DP 编号。物理进程组大小为 1。虚拟 EP 通过 FusedMoEParallelConfig 分片，以 rank % ep 选择专家，在原生 AllGather dispatcher 入口用均衡本地专家编号模拟接收的 token 副本。保留本地路由算子、专家计算和合并。每次 dispatch 的 group_list 必须与场景一致。设备时间轴包含虚拟路由生成的本地张量运算，剔除 EVENT RECORD 和 EVENT WAIT。未执行 64 卡 HCCL，也不推断真实 token 倾斜或通信时延。仅支持对称负载。
+5. 并行参数支持 tp、tp_rank、dp、ep、rank、pp、pp_rank、cp、cp_rank 和 sp。dp 默认为 ep，ep 必须整除 dp。tp_rank 为 TP 组内序号，rank 为逻辑 DP 编号。物理进程组大小为 1。虚拟 EP 通过 FusedMoEParallelConfig 分片，以 rank % ep 选择专家，在原生 AllGather dispatcher 入口用均衡本地专家编号模拟接收的 token 副本。保留本地路由算子、专家计算和合并。每次 dispatch 的 group_list 必须与场景一致。设备时间轴包含虚拟路由生成的本地张量运算，剔除 EVENT RECORD 和 EVENT WAIT。未执行 64 卡 HCCL，也不推断真实 token 倾斜或通信时延。仅支持对称负载。
 
 - 未指定 --artifacts 时只保留最终 JSON。指定后另存执行图与原始采集，供 OP-Model 联调。可用 `python3 -m model_trace.trace_view 目录1 目录2 --output trace_view.json` 离线合并多组采集。设备任务与外层算子可能多对一，无法推导的 Shape 标记为 unresolved。
 
@@ -95,5 +95,23 @@ python3 -m examples.check_runner outputs/moe
 ```
 
 - 模块发现以重复容器、子模块编号、深度和文本分支为依据。结合类名、模块路径和调用范围推导语义。新模型若含多个同等候选，入口会明确报错。仅验证了当前镜像的原生文本解码，未覆盖任意远程模型实现。
-- 在单卡 worker 初始化后临时注册 TP 和专家 TP 组，以对称副本模拟 AllReduce、AllGather 和 ReduceScatter。TP2 × EP64 是两个独立逻辑维度，专家数按 EP 划分，专家内部矩阵再按 TP 分片。此处不模拟真实多机拓扑、通信带宽、PP 流水线或 CP。未开启独立的 SP 调度。进程退出前恢复原生组。
+- 在单卡 worker 初始化后临时注册 TP 和专家 TP 组，以对称副本模拟 AllReduce、AllGather 和 ReduceScatter。TP2 × EP64 是两个独立逻辑维度，专家数按 EP 划分，专家内部矩阵再按 TP 分片。此处不模拟真实多机拓扑和通信带宽。进程退出前恢复原生组。
 - 单次采集按张量身份、存储视图、写目标和 Triton 参数传递批量轴，并保留已有算子规则。对融合调用的轴继承属于推断。仅有 Triton 参数时，Details 中的 triton_operands 不区分读写。未知或数据依赖维度可能保留采集值。第二次不同批量仅用于验证，运行时生成图无需两次采集。
+
+## 分阶段采集与调用栈
+
+原生入口默认在 Chrome Trace 的算子 Details 展示 python_stack，按调用位置到入口的顺序记录文件、行号和函数。stack_source 为 dispatcher 或 triton，关联不到时显示 unavailable。一个 Python 调用可能启动多个设备任务，这些任务可以共享同一条栈。栈中不包含 C++ 内部函数或局部变量。execution_graph.json 中节点的 python_stack_id 引用顶层 python_stacks 表。分发 trace 前请检查栈中的本地路径。
+
+以下示例均使用 Qwen3.5-35B-A3B 的原生 decode、dummy 权重和虚拟 EP64。
+
+```sh
+python -m model_trace.native --model demo-qwen35-moe --parallel examples/pp2-first.json --pp-output stage.safetensors --artifacts stage0 --output stage0.json
+python -m model_trace.native --model demo-qwen35-moe --parallel examples/pp2-last.json --pp-input stage.safetensors --artifacts stage1 --output stage1.json
+python -m model_trace.trace_view stage0 stage1 --output trace_view.json
+```
+
+- PP 使用 vLLM 的 get_pp_indices 选择连续层。两次采集分别覆盖第 0–19 和 20–39 层，以文件传递 hidden_states 和 residual。后续阶段省略 --pp-input 时使用零张量。各阶段的步号从零开始，不表示流水线并发或通信时长。
+- CP 用 examples/cp2-first.json 和 examples/cp2.json 分别采集两个 rank。按连续区间均分历史 token，余数分给前几个 rank。全局历史 129 对应本地历史 65 和 64，各追加一个查询，原生 KV 元数据长度为 66 和 65。这里只模拟本地 decode 形状和缓存分配，位置从本地零点开始。没有跨卡 softmax 合并、全局位置恢复或递归状态交换，不能用于验证 CP 数值。
+- SP 用 examples/sp2.json 开启原生 MoE 序列并行。要求 sp 等于 tp，pp 为 1，bs 能被 sp 整除。按 tp_rank 分片，Attention 前聚合，输出后分片。虚拟 EP 在本地 dispatcher 注入均衡分片，跳过重复的 EP 聚合。bs=4 时本地 2 行，top-k=8 对应 16 行专家输入。bs=6 复验 2349 个 Decoder 调用的 4748 个符号形状和 1458 个固定形状通过。
+
+可对每个采集目录执行 `op-model cases execution_graph.json -o cases.json`，随后在仓库根目录运行 `python -m examples.check_runner 采集目录`。检查覆盖调用引用、KV 长度、分层和轨道对齐。needs_adapter 表示仍需单算子执行适配。

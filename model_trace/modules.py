@@ -32,7 +32,10 @@ def module_roles(nodes, moe=False):
                 source = inputs[-1] if op == "npu_scatter_nd_update_sk" else inputs[0]
                 if roles.get(source) in ("Indexer", "Compressor"):
                     role = roles[source]
-        elif "norm" in op:
+        elif op in ("ascend_sp_reduce_scatter_impl", "sequence_parallel_chunk_impl",
+                    "all_gather", "reduce_scatter", "all_reduce"):
+            role = "Communication"
+        elif "norm" in op or path[-1].endswith("norm"):
             role = "Norm"
         elif op == "embedding":
             role = "Embedding"

@@ -86,8 +86,9 @@ def _run(args, delegates):
             worker = NPUWorker(vllm_config=cfg, local_rank=0, rank=0,
                 distributed_init_method=(path/"store").as_uri(), is_driver_worker=True)
             worker.init_device()
-            from model_trace.virtual import tensor_parallel
+            from model_trace.virtual import partition_worker, tensor_parallel
             with (tensor_parallel(cfg, args.parallel),
+                  partition_worker(cfg, worker.model_runner, args.parallel),
                   virtual_ep(args.parallel, args.scenario["route"]) as observed):
                 checkpoint(args, "imports_and_worker")
                 worker.load_model()
@@ -110,7 +111,7 @@ def _run(args, delegates):
 
 
 @contextmanager
-def triton_scopes(rec, launches):
+def triton_scopes(rec, launches, launch_stacks):
     """Record functional kernel launches even when no nn.Module is invoked."""
     import torch
     from triton.runtime.jit import JITFunction
@@ -121,6 +122,7 @@ def triton_scopes(rec, launches):
         fn = kernel.fn
         path = f"{fn.__module__}.{fn.__name__}"
         index = len(launches)
+        launch_stacks.append(rec.stack_id())
         names = getattr(kernel, "arg_names", ())
         params = dict(zip(names, a))
         params.update(kw)
@@ -143,10 +145,14 @@ def capture(args, cfg, runner, cache, delegates, observed):
     model = runner.get_model()
     from model_trace.discovery import discover_layers, module_roles_by_type
     layer_path, layers = discover_layers(model, cfg.model_config.hf_text_config.num_hidden_layers)
+    from vllm.distributed.utils import get_pp_indices
+    start, end = get_pp_indices(len(layers), args.parallel.pp_rank, args.parallel.pp)
+    args.scenario["layer_range"] = [start, end]
     attention = {}
     resources = {}
 
     launches = []
+    launch_stacks = []
     batch_inputs = {}
 
     def remember_metadata(module, inputs, kwargs):
@@ -177,33 +183,59 @@ def capture(args, cfg, runner, cache, delegates, observed):
             return super().__torch_dispatch__(func, types, args, kwargs)
 
     rec = NativeRecorder(model)
+    rec.capture_stacks = True
     module_roles = module_roles_by_type(model)
     builders = sorted({type(b).__name__ for groups in runner.attn_groups
                        for g in groups for b in g.metadata_builders})
     print("Metadata builders:", builders, "Composite forwards:", sorted(delegates))
     step = decode_batch(cfg, cache, args)
+    incoming = None
+    if args.parallel.pp_rank:
+        incoming = model.make_empty_intermediate_tensors(
+            batch_size=args.tokens, dtype=cfg.model_config.dtype, device=runner.device)
+        if args.pp_input:
+            from safetensors.torch import load_file
+            previous = load_file(str(args.pp_input))
+            if previous.keys() != incoming.tensors.keys():
+                raise ValueError("Pipeline tensor names differ")
+            for name, tensor in incoming.tensors.items():
+                src = previous[name]
+                if src.shape != tensor.shape or src.dtype != tensor.dtype:
+                    raise ValueError(f"Pipeline tensor mismatch for {name}")
+                tensor.copy_(src)
+        else:
+            for tensor in incoming.tensors.values():
+                tensor.zero_()
+        args.scenario["pp_input_source"] = "safetensors" if args.pp_input else "zeros"
+        args.scenario["pp_input"] = {k: list(t.shape) for k, t in incoming.tensors.items()}
     checkpoint(args, "cache_and_requests")
     prof = torch_npu.profiler
     with prof.profile(activities=[prof.ProfilerActivity.CPU, prof.ProfilerActivity.NPU],
                       schedule=prof.schedule(wait=0, warmup=0, active=1, repeat=1),
                       record_shapes=True) as pr:
-        with (layers[0].register_forward_pre_hook(remember_metadata, with_kwargs=True),
-              rec.layers(layers, scopes=True), triton_scopes(rec, launches), rec):
-            runner.execute_model(step)
+        with (layers[start].register_forward_pre_hook(remember_metadata, with_kwargs=True),
+              rec.layers(layers, scopes=True), triton_scopes(rec, launches, launch_stacks), rec):
+            outgoing = runner.execute_model(step, intermediate_tensors=incoming)
         torch.npu.synchronize()
         checkpoint(args, "profile_step")
     if args.parallel.ep > 1:
         if not observed or any(t.tolist() != args.scenario["route"]["expert_tokens"] for t in observed):
             raise RuntimeError("Local routing does not match the requested virtual EP load")
-    actual = {n.get("layer") for n in rec.graph_nodes}
-    if not set(range(len(layers))).issubset(actual):
+    if args.parallel.pp_rank < args.parallel.pp - 1:
+        args.scenario["pp_output"] = {k: list(t.shape) for k, t in outgoing.tensors.items()}
+        if args.pp_output:
+            from safetensors.torch import save
+            with args.pp_output.open("xb") as f:
+                f.write(save({k: v.detach().cpu().contiguous().clone() for k, v in outgoing.tensors.items()}))
+    actual = {n["layer"] for n in rec.graph_nodes if "layer" in n}
+    if set(range(start, end)) != actual:
         raise RuntimeError("Incomplete layer capture, check vLLM composite dispatch registration")
     pr.export_chrome_trace(str((args.output / "trace.json").resolve()))
     checkpoint(args, "profiler_parse")
     batch = runner.execute_model_state.input_batch
     seq_lens = batch.seq_lens[:args.tokens].tolist()
     query_lens = batch.num_scheduled_tokens[:args.tokens].tolist()
-    if seq_lens != [args.context + 1] * args.tokens or query_lens != [1] * args.tokens:
+    if seq_lens != [args.scenario["local_context"] + 1] * args.tokens or query_lens != [1] * args.tokens:
         raise RuntimeError(f"Unexpected decode request lengths {seq_lens}, {query_lens}")
     planes = {}
     for name, meta in resources.items():
@@ -217,13 +249,14 @@ def capture(args, cfg, runner, cache, delegates, observed):
                                      state_indices=meta.non_spec_state_indices_tensor.tolist())
     (args.output / "kv_metadata.json").write_text(json.dumps(planes))
     print("KV resources:", len(planes), list(planes.items())[:1])
-    info = dict(model=args.model.name, runner=type(runner).__name__,
+    info = dict(python_stacks=list(rec.stacks), triton_stack_ids=launch_stacks, model=args.model.name, runner=type(runner).__name__,
                 batch_inputs=batch_inputs, decoder_path=layer_path, metadata_builders=builders, dtype="bfloat16", quantization=None,
                 cache_layout=cache.kv_cache_layout, cache_blocks=cache.num_blocks, tokens=args.tokens, context=args.context,
                 virtual_tp=args.parallel.tp > 1, virtual_ep=args.parallel.ep > 1, verified_dispatches=len(observed), weights="dummy")
     for node in rec.graph_nodes:
         if args.parallel.tp > 1 and node["op"] in (
-                "vllm.all_reduce.default", "vllm.all_gather.default", "vllm.reduce_scatter.default"):
+                "vllm.all_reduce.default", "vllm.all_gather.default", "vllm.reduce_scatter.default",
+                "vllm.ascend_sp_reduce_scatter_impl.default"):
             node["op_context"] = dict(source="simulated", group="tp", world_size=args.parallel.tp,
                                       rank=args.parallel.tp_rank, assumption="symmetric_replicas")
         meta = attention.get(node.get("dispatch_id"))
@@ -242,6 +275,10 @@ def capture(args, cfg, runner, cache, delegates, observed):
                                       cache_kind="recurrent", state_indices=plane["state_indices"],
                                       q_lens=query_lens, kv_lens=seq_lens,
                                       length_unit="logical_tokens")
+        if args.parallel.cp > 1 and "kv_lens" in node.get("op_context", {}):
+            node["op_context"].update(global_context=args.context, cp_rank=args.parallel.cp_rank,
+                                      history_range=args.scenario["history_range"], cp=args.parallel.cp,
+                                      cp_mode="local_history_replicated_query")
         if observed and "grouped_matmul" in node["op"]:
             node["op_context"] = dict(group_rows=args.scenario["route"]["expert_tokens"],
                                       weight_axes="GKN", source="simulated")
@@ -269,13 +306,14 @@ def decode_batch(cfg, cache, args):
     sizes = resolve_kv_cache_block_sizes(scheduler_cache, cfg)
     manager = KVCacheManager(scheduler_cache, cfg.model_config.max_model_len,
                              *sizes, enable_caching=False)
+    context = args.scenario["local_context"]
     step = SchedulerOutput.make_empty()
     for i in range(args.tokens):
-        prompt = [i] * max(1, args.context)
+        prompt = [i] * max(1, context)
         req = Request(str(i), prompt, SamplingParams(max_tokens=1, temperature=0), None)
-        if manager.allocate_slots(req, args.context + 1) is None:
+        if manager.allocate_slots(req, context + 1) is None:
             raise RuntimeError("Insufficient native KV blocks for this scenario")
-        req.num_computed_tokens = args.context
+        req.num_computed_tokens = context
         blocks = manager.get_block_ids(req.request_id)
         step.scheduled_new_reqs.append(NewRequestData.from_request(req, blocks, prompt))
         step.num_scheduled_tokens[req.request_id] = 1

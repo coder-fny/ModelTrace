@@ -44,8 +44,13 @@ def module_roles_by_type(model):
             role = "Linear Attention"
         elif "attention" in kind or kind.endswith("attn"):
             role = "Attention"
-        elif "moe" in kind or "experts" in kind:
+        elif kind.endswith(("moe", "moeblock", "experts", "moelayer")):
+            # Model and decoder names can contain "Moe" even outside the FFN.
             role = "MoE"
+        elif kind.endswith("norm") and not role:
+            role = "Norm"
+        elif kind.endswith("embedding") and not role:
+            role = "Embedding"
         elif kind.endswith(("mlp", "ffn", "feedforward")):
             role = "MLP"
         elif "mamba" in kind and "decoder" not in kind and "model" not in kind:

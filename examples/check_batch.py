@@ -16,7 +16,7 @@ def check(reference, validation):
     if a["tokens"] == b["tokens"]:
         raise ValueError("Choose two different batch sizes")
     rules = propagate(a["nodes"], a["tokens"], a["topk"], a.get("batch_inputs", ()),
-                      launches=a.get("triton_launches", ()))
+                      sp=a["parallel"].get("sp", 1), launches=a.get("triton_launches", ()))
 
     def decoder(case):
         return (n for n in case["nodes"] if n["layer"].startswith("Layer "))

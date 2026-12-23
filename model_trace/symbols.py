@@ -43,7 +43,7 @@ def _transfer(op, args, before, axis, after, batch):
     return None
 
 
-def propagate(nodes, batch, topk, seeds=(), *, tensor_axes=None, launches=()):
+def propagate(nodes, batch, topk, seeds=(), *, tensor_axes=None, launches=(), sp=1):
     from model_trace.device_shapes import runner_shapes
     symbols = {} if tensor_axes is None else tensor_axes
     symbols.update({tid: (seeds[tid] if isinstance(seeds, dict) else 0, "B") for tid in seeds})
@@ -77,17 +77,21 @@ def propagate(nodes, batch, topk, seeds=(), *, tensor_axes=None, launches=()):
             if t.get("storage_id"):
                 aliases[alias(t)] = labels[0]
 
+    # Expert group counts are fixed even when the batch equals the group count.
+    fixed = set()
     for node in nodes:
-        rule = runner_shapes(node, batch, topk)
+        rule = runner_shapes(node, batch, topk, sp)
         if not rule:
             continue
         op = node["op"].split(".")[1]
         args = node.get("args", [])
         parents = []
         sources = set()
+        fixed_cast = op in ("to", "_to_copy") and any(
+            e["tensor"].get("tensor_id") in fixed for e in node["inputs"])
         for edge, dims in zip(node["inputs"], rule["inputs"]):
             t = edge["tensor"]
-            if edge.get("weight"):
+            if edge.get("weight") or t.get("tensor_id") in fixed:
                 dims[:] = t["shape"]
                 continue
             ref = symbols.get(t.get("tensor_id")) or aliases.get(alias(t))
@@ -103,7 +107,12 @@ def propagate(nodes, batch, topk, seeds=(), *, tensor_axes=None, launches=()):
         outputs = node["output"]
         outputs = [t for t in (outputs if isinstance(outputs, list) else [outputs])
                    if isinstance(t, dict) and "shape" in t]
-        for t, dims in zip(outputs, rule["outputs"]):
+        for index, (t, dims) in enumerate(zip(outputs, rule["outputs"])):
+            if fixed_cast or (op == "npu_moe_init_routing_v2" and index == 2):
+                dims[:] = t["shape"]
+                if t.get("tensor_id"):
+                    fixed.add(t["tensor_id"])
+                continue
             ref = symbols.get(t.get("tensor_id"))
             if ref and ref[0] < len(dims):
                 dims[ref[0]] = ref[1]

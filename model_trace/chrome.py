@@ -9,7 +9,8 @@ def dimension(x):
         return str(x)
     if x == "B+1":
         return "bs+1"
-    return "bs" if x == "B" else x[:-1]+"*bs"
+    factor, _, suffix = x.partition("B")
+    return (factor + "*" if factor else "") + "bs" + suffix
 
 
 def shapes(values):
@@ -27,6 +28,8 @@ def profile(cases):
             title += " | " + " ".join(f"{k.upper()}={v}" for k,v in parallel.items())
         if parallel.get("tp", 1) > 1:
             title += " | simulated TP · replicated collectives"
+        if parallel.get("cp", 1) > 1:
+            title += " | local KV history only · replicated query"
         if case.get("virtual_ep"):
             title += " | simulated EP · balanced routing · dummy weights"
         events.append(dict(ph="M", pid=pid, tid=0, name="process_name", args=dict(name=title)))
@@ -55,6 +58,11 @@ def profile(cases):
             args = dict(bs=batch, order=order, layer=layer, module=module, kernel=task["name"],
                         operator=task["op"], stream=stream, dispatch_id=task["dispatch_id"],
                         context=case.get("context"), **parallel)
+            if task.get("python_stack"):
+                args["python_stack"] = task["python_stack"]
+                args["stack_source"] = task["stack_source"]
+            else:
+                args["stack_source"] = "unavailable"
             if task.get("scope"):
                 args["scope"] = task["scope"]
             if task.get("operands"):
