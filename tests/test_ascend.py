@@ -48,3 +48,22 @@ class AscendTests(unittest.TestCase):
             (path / "trace.json").write_text(json.dumps(trace))
             build(path)
             self.assertEqual((path / "trace_view.html").read_text().count("</script>"), 1)
+
+    def test_batch_axis_and_cache(self):
+        from model_trace.device_shapes import project, symbolic
+        task = dict(launch="npu::npu_fused_infer_attention_score",
+                    inputs=[[4, 4, 64], [8, 128, 128], [8, 128, 128], [4, 2]])
+        rule = symbolic(task, 4)
+        self.assertEqual(project(rule["inputs"], 64),
+                         [[64, 4, 64], [128, 128, 128], [128, 128, 128], [64, 2]])
+        self.assertEqual(project(rule["outputs"], 1), [[1, 4, 64]])
+        self.assertEqual(task["inputs"][0], [4, 4, 64])
+        task = dict(launch="aten::matmul", inputs=[[64, 64], [64, 256]])
+        self.assertEqual(project(symbolic(task, 64)["inputs"], 4), [[4, 64], [64, 256]])
+        self.assertIsNone(symbolic(dict(launch="unknown", inputs=[]), 4))
+
+    def test_device_only(self):
+        from model_trace.device_shapes import device_trace
+        trace = device_trace(dict(tokens=4, tasks=[dict(name=name) for name in ("A", "B")]))
+        self.assertEqual([(e["ts"], e["dur"], e["cat"]) for e in trace["traceEvents"]
+                          if e["ph"] == "X"], [(0, 1, "NPU"), (1, 1, "NPU")])

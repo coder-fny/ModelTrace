@@ -3,6 +3,8 @@ from decimal import Decimal
 from pathlib import Path
 import json
 
+from model_trace.device_shapes import device_case, device_trace, launch_inputs
+
 
 def summarize(data, trace):
     events = trace if isinstance(trace, list) else trace["traceEvents"]
@@ -33,15 +35,21 @@ def summarize(data, trace):
     sources = {key(end): starts[i] for i, end in ends.items() if i in starts}
     blocks = [dict(**node, ts=offset(host[node["id"]]), dur=host[node["id"]]["dur"])
               for node in nodes]
+    launches = [e for e in events if e.get("cat") == "cpu_op" and e["ph"] == "X"
+                and e.get("args", {}).get("Input Dims")]
     tasks = []
     for e in sorted(kernels, key=offset):
         src = sources.get(key(e))
         parent = None
+        launch = {}
         if src:
+            candidates = (h for h in launches if h["pid"] == src["pid"] and h["tid"] == src["tid"]
+                          and 0 <= offset(src) - offset(h) <= h["dur"])
+            launch = min(candidates, key=lambda h: h["dur"], default={})
             parent = next((i for i, h in host.items()
                            if src["tid"] == h["tid"] and src["pid"] == h["pid"]
                            and 0 <= offset(src) - offset(h) <= h["dur"]), None)
-        tasks.append(dict(name=e["name"], ts=offset(e), dur=e["dur"],
+        tasks.append(dict(name=e["name"], launch=launch.get("name"), inputs=launch_inputs(launch), ts=offset(e), dur=e["dur"],
                           stream=e["tid"], kind=e["args"]["Task Type"], parent=parent))
     return dict(data, nodes=blocks, tasks=tasks)
 
@@ -54,7 +62,7 @@ def load_case(directory):
 def combine(directories, output):
     cases = [load_case(p) for p in directories]
     template = Path(__file__).with_name("trace_view.html").read_text(encoding="utf8")
-    payload = json.dumps(cases).replace("<", r"\u003c")
+    payload = json.dumps([device_case(c) for c in cases]).replace("<", r"\u003c")
     Path(output).write_text(template.replace("__TRACE_DATA__", payload), encoding="utf8")
     return cases
 
@@ -62,7 +70,9 @@ def combine(directories, output):
 def build(directory):
     directory = Path(directory)
     data, = combine([directory], directory / "trace_view.html")
-    print(f"{len(data['nodes'])} dispatch calls, {len(data['tasks'])} device tasks")
+    case = device_case(data)
+    (directory / "device_trace.json").write_text(json.dumps(device_trace(case)))
+    print(f"{len(case['tasks'])} device tasks")
 
 
 if __name__ == "__main__":

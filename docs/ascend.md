@@ -4,13 +4,14 @@
 
 ```bash
 export OMP_NUM_THREADS=1 HF_HUB_OFFLINE=1
-for n in 4 1 64; do
-  python3 -m model_trace.ascend --model demo-qwen2 --tokens "$n" --context 128 --output "outputs/a2-$n"
-done
-python3 -m model_trace.trace_view outputs/a2-4 outputs/a2-1 outputs/a2-64 --output outputs/TraceView.html
+python3 -m model_trace.ascend --model demo-qwen2 --tokens 4 --context 128 --output outputs/a2
 ```
 
-每个目录包含可离线打开的 trace_view.html、torch_npu Profiler 导出的原始 trace.json 和记录输入输出、参数与依赖的 dispatch.json。合并报告支持切换序列数、滚轮缩放、拖动、搜索、点击层名折叠以及从主机调用跳到设备任务。各次运行的时间原点独立。可在没有 torch 的机器上用上述最后一条命令重新生成 HTML。
+打开 `outputs/a2/trace_view.html`。只需采集一次。默认显示 NPU 任务名和出现顺序，所有任务等宽，无时间间隙。点击任务可查看 Shape 公式和多个 Batch 的对照，输入 1 至 64 的整数可更新整张表，支持隐藏拷贝或导出 CSV。首尾 IN 和 OUT 为输入及输出阶段。
+
+`device_trace.json` 供 Perfetto 查看，时间戳为任务序号。原始 `trace.json` 和 `dispatch.json` 仅用于重建和验证，保留原始记录。已有采集可离线运行 `python3 -m model_trace.trace_view outputs/a2 --output TraceView.html`，也可以传入多个目录切换基准。
+
+本功能针对 demo-qwen2 的单步 Decode。逻辑输入取自与设备任务相关联的最内层算子。依据算子语义标记批量轴，权重、头数、头维和位置表保持不变。每条序列占用的 KV 页数由基准采集的块表确定，页数乘以 Batch 得到缓存首维。输出按算子规则推导，未识别的规则显示缺失。保留基准任务顺序，其他批量的拷贝任务和内核选择可能不同。物理内存格式、隐式工作区和耗时不在推导范围内。
 
 ## 验证范围
 

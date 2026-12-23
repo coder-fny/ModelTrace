@@ -1,0 +1,82 @@
+"""Logical tensor shapes at the launch boundary of Qwen2 decode kernels."""
+import re
+
+
+def launch_inputs(event):
+    dims = event.get("args", {}).get("Input Dims", "")
+    return [[int(x) for x in part.split(",")] for part in dims.split(";")
+            if re.fullmatch(r"\s*\d+(?:,\s*\d+)*\s*", part)]
+
+
+def symbolic(task, batch):
+    """Mark axes by operator semantics. Never substitute by dimension equality alone."""
+    name, shapes = task["launch"], task["inputs"]
+    axes = {
+        "aten::embedding": [1], "npu::npu_rms_norm": [0], "aten::addmm": [1],
+        "aten::copy_": [0, 1], "vllm::npu_rotary_embedding": [0, 1, 2],
+        "npu::npu_scatter_pa_kv_cache": [0, 1, 4],
+        "npu::npu_fused_infer_attention_score": [0, 3],
+        "aten::matmul": [0], "_C_ascend::npu_add_rms_norm_bias": [0, 1],
+        "npu::npu_swiglu": [0],
+    }.get(name)
+    if axes is None or any(i >= len(shapes) or shapes[i][0] != batch for i in axes):
+        return None
+    args = [s.copy() for s in shapes]
+    for i in axes:
+        args[i][0] = "B"
+    if name in ("npu::npu_scatter_pa_kv_cache", "npu::npu_fused_infer_attention_score"):
+        table = name.endswith("score")
+        pages = shapes[3][1] if table else shapes[2][0] // batch
+        for i in ([1, 2] if table else [2, 3]):
+            if shapes[i][0] != pages * batch:
+                return None
+            args[i][0] = "B" if pages == 1 else f"{pages}B"
+    if name == "aten::embedding":
+        outs = [["B", args[0][1]]]
+    elif name in ("aten::addmm", "aten::matmul"):
+        outs = [["B", args[-1][-1]]]
+    elif name == "vllm::npu_rotary_embedding":
+        outs = args[1:3]
+    elif name == "npu::npu_scatter_pa_kv_cache":
+        outs = args[2:4]
+    elif name == "npu::npu_swiglu":
+        outs = [["B", args[0][-1] // 2]]
+    elif name == "npu::npu_rms_norm":
+        outs = [args[0], ["B", 1]]
+    elif name == "_C_ascend::npu_add_rms_norm_bias":
+        outs = [args[0], ["B", 1], args[0]]
+    else:
+        outs = args[:1]
+    return dict(inputs=args, outputs=outs)
+
+
+def project(shapes, batch):
+    return [[int(x[:-1] or 1) * batch if isinstance(x, str) else x for x in shape]
+            for shape in shapes]
+
+
+def device_case(case):
+    tasks = []
+    for i, t in enumerate(case["tasks"]):
+        node = case["nodes"][t["parent"]] if t["parent"] is not None else {}
+        name = t["name"]
+        label = name.removeprefix("aclnn").split("_")[0] or name
+        if "Matmul" in name or "Addmm" in name:
+            label = next((k for k in ("qkv", "o_proj", "gate_up", "down")
+                          if any(k in w for w in node.get("weights", []))), label)
+        tasks.append(dict(index=i, name=name, label=label, stream=t["stream"], kind=t["kind"],
+                          layer=node.get("layer", "NPU"), inputs=t["inputs"],
+                          copy="COPY" in name.upper() or "MEMCPY" in name.upper(),
+                          rule=symbolic(t, case.get("tokens", 1))))
+    return dict(model=case.get("model"), device=case.get("device"), tokens=case.get("tokens", 1),
+                context=case.get("context"), tasks=tasks)
+
+
+def device_trace(case):
+    """Perfetto-compatible ordinal trace, with no host tracks or real timestamps."""
+    events = [dict(ph="M", pid=1, tid=1, name="thread_name",
+                   args=dict(name="NPU · task order only"))]
+    for i, t in enumerate(case["tasks"]):
+        events.append(dict(ph="X", pid=1, tid=1, cat="NPU", name=t["name"],
+                           ts=i, dur=1, args=dict(t, batch=case["tokens"])))
+    return {"traceEvents": events, "timing": "Ordinal only, equal width per device task"}
