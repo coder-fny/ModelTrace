@@ -35,26 +35,20 @@ def capture(args, p):
     raw.setdefault("dp", raw.get("ep", 1))
     args.parallel = Parallel(**raw)
     path = args.model / "config.json" if args.model.is_dir() else args.model
+    if path.name != "config.json":
+        p.error("Expected a Hugging Face directory or config.json")
+    if args.output.exists() and (not args.output.is_dir() or any(args.output.iterdir())):
+        p.error("Choose an empty artifacts directory")
     cfg = json.loads(path.read_text())
     c = cfg.get("text_config", cfg)
-    if not 1 <= args.tokens <= min(64,c["vocab_size"]) or not 0 <= args.context < c.get("max_position_embeddings", 2048):
+    if not 1 <= args.tokens <= min(64, c["vocab_size"]) or not 0 <= args.context < c.get("max_position_embeddings", 2048):
         p.error("Invalid decode dimensions")
-    os.environ.setdefault("HF_HUB_OFFLINE","1")
-    if "compress_ratios" in c and "hc_mult" in c:
-        from model_trace.flash_ascend import replay
-        args.sparse, args.depth = True, c["num_hidden_layers"]
-        if not 1 <= args.context <= 2047 or args.context % 2 == 0:
-            p.error("Flash C2 replay requires an odd context in 1..2047")
-        replay(args, c, [args.tokens], direct=True)
-        return
-    if path.name != "config.json":
-        p.error("Expected a Hugging Face model directory or config.json")
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
     args.model = path.parent
-    args.moe = cfg["architectures"][0] == "Qwen3MoeForCausalLM" and args.parallel.ep > 1
     args.scenario = args.parallel.scenario(args.tokens, args.context,
-        c["num_experts"] if args.moe else 0, c["num_experts_per_tok"] if args.moe else 0)
-    from model_trace.ascend import export
-    export(args)
+        c.get("n_routed_experts", c.get("num_experts", 0)), c.get("num_experts_per_tok", 0))
+    from model_trace.runner import run
+    run(args)
 
 
 if __name__ == "__main__":

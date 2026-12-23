@@ -25,6 +25,8 @@ def profile(cases):
         title = f'{case.get("model")} | bs={batch} | ctx={case.get("context")}'
         if parallel:
             title += " | " + " ".join(f"{k.upper()}={v}" for k,v in parallel.items())
+        if case.get("virtual_ep"):
+            title += " | simulated EP · balanced routing · dummy weights"
         events.append(dict(ph="M", pid=pid, tid=0, name="process_name", args=dict(name=title)))
         for tid, label in ((1, "Layers"), (2, "Modules"), (3, "Operators")):
             events.append(dict(ph="M", pid=pid, tid=tid, name="thread_name",

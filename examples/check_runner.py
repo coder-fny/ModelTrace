@@ -1,0 +1,60 @@
+"""Cross-check an Ascend worker capture against OP-Model v2 and Chrome."""
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+
+
+def check(directory):
+    def read(name):
+        return json.loads((directory / name).read_text())
+
+    graph = read("execution_graph.json")
+    cases = read("cases.json")
+    run, = graph["runs"]
+    resources = read("kv_metadata.json")
+    expected = [run["context"] + 1] * run["tokens"]
+    assert resources and all(r["seq_lens"] == expected for r in resources.values())
+    for name, resource in resources.items():
+        # Circular compressor state has no per-token slots.
+        if not name.endswith(".compressor.state_cache"):
+            slots = resource["slot_mapping"]
+            assert len(slots) == run["tokens"]
+            assert all(min(s) >= 0 if isinstance(s, list) else s >= 0 for s in slots), name
+    assert graph["runner"] == "NPUModelRunner"
+    assert graph["metadata_builders"] and graph["cache_blocks"] > 0
+    assert cases["version"] == 2 and not cases["summary"]["rejected"]
+    refs = {}
+    for case in cases["cases"]:
+        for ref in case["refs"]:
+            assert ref["node"] not in refs and ref["run"] == 0
+            refs[ref["node"]] = case["spec"]["op"]
+    known = set()
+    calls = {}
+    for n in run["nodes"]:
+        assert n["id"] not in known and set(n["deps"]) <= known
+        known.add(n["id"])
+        if n["kind"] == "call_function":
+            calls[n["id"]] = n["op"]
+    assert refs == calls
+    depth = graph["model_config"]["num_hidden_layers"]
+    events = read("trace_view.json")["traceEvents"]
+    ops = [e for e in events if e["ph"] == "X" and e["tid"] == 3]
+    assert all(e["dur"] == 1 and e["ts"] == i for i, e in enumerate(ops))
+    for track in (1, 2):
+        spans = [e for e in events if e["ph"] == "X" and e["tid"] == track]
+        assert sum(e["dur"] for e in spans) == len(ops)
+    assert {f"Layer {i}" for i in range(depth)} <= {e["args"]["layer"] for e in ops}
+    if graph["model"] == "demo-dsv41":
+        assert run["ep"] == 64 and depth == graph["verified_dispatches"] == 40
+        indexer = [n["layer"] for n in run["nodes"]
+                   if n["op"].endswith(".npu_quant_lightning_indexer_v3.default")]
+        assert indexer == [2, 8, 14, 20, 24, 28, 32, 36], indexer
+        for op, count in (("npu_sparse_flash_mla", 1), ("npu_grouped_matmul", 2)):
+            hits = Counter(n["layer"] for n in run["nodes"] if f".{op}." in n["op"])
+            assert hits == Counter({i: count for i in range(depth)}), hits
+    print(graph["metadata_builders"], depth, "layers,", len(ops), "tasks,", cases["summary"])
+
+
+if __name__ == "__main__":
+    check(Path(sys.argv[1]))

@@ -21,3 +21,5 @@ dist/
 .coverage
 .idea/
 .vscode/
+
+/demo-dsv41/tokenizer*.json

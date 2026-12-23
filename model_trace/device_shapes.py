@@ -105,6 +105,69 @@ def flash_shapes(node, batch, topk=6):
     return dict(inputs=inputs, outputs=outputs)
 
 
+def runner_shapes(node, batch, topk):
+    """Preserve dispatcher operand order, including linear weights and KV capacity."""
+    op = node["op"].split(".")[1]
+    inputs = [e["tensor"]["shape"].copy() for e in node["inputs"]]
+    out = node["output"]
+    outputs = [v["shape"].copy() for v in (out if isinstance(out, list) else [out])
+               if isinstance(v, dict) and "shape" in v]
+    if not inputs and not outputs:
+        return None
+
+    def mark(values, axis=0, copies=False):
+        for dims in values:
+            if len(dims) <= axis:
+                continue
+            if dims[axis] == batch:
+                dims[axis] = "B"
+            elif copies and dims[axis] == batch * topk:
+                dims[axis] = f"{topk}B"
+
+    if op in ("unquantized_gemm", "linear", "mm", "matmul", "npu_transpose_batchmatmul",
+              "npu_rms_norm", "npu_clipped_swiglu", "npu_hc_pre_v3"):
+        mark(inputs[:1])
+        mark(outputs)
+    elif op in ("npu_grouped_matmul", "npu_swiglu", "abs", "clamp_"):
+        mark(inputs[:1] + outputs, copies=True)
+    elif op == "npu_moe_init_routing_v2":
+        mark(inputs[:2])
+        mark(outputs[:2] + outputs[3:], copies=True)
+    elif op == "npu_moe_token_unpermute":
+        mark(inputs[:2], copies=True)
+        mark(inputs[2:3] + outputs)
+    elif op == "moe_gating_top_k_hash":
+        mark(inputs[:1] + inputs[2:3] + outputs)
+    elif op == "npu_hc_post":
+        mark(inputs + outputs, axis=1)
+    elif op == "npu_quant_lightning_indexer_v3":
+        active = inputs[:1] + inputs[2:4] + [s for s in inputs[5:] if s != [1024]]
+        mark(active + outputs)
+        for dims in active:
+            if dims == [batch + 1]:
+                dims[0] = "B+1"
+    elif op == "npu_sparse_flash_mla":
+        # Cache planes have four axes. Their capacity comes from the planner.
+        active = [s for s in inputs[:-2] if len(s) != 4]
+        mark(active + outputs)
+        for dims in active:
+            if dims == [batch + 1]:
+                dims[0] = "B+1"
+    elif op == "npu_scatter_nd_update_sk":
+        mark(inputs[1:])
+        outputs = inputs[:1]
+    elif op == "inplace_partial_rotary_mul":
+        mark(inputs)
+        outputs = inputs[:1]
+    elif op in ("index", "embedding"):
+        mark(inputs[1:] + outputs)
+    elif op in ("copy_", "to", "_to_copy", "zero_", "fill_") and node["layer"].startswith("Layer "):
+        mark(inputs + outputs)
+    elif op in ("mul", "add", "ne", "npu_dynamic_quant"):
+        mark(inputs + outputs)
+    return dict(inputs=inputs, outputs=outputs)
+
+
 def device_case(case):
     from model_trace.modules import module_roles
     roles = module_roles(case["nodes"], case.get("topk", 1) > 1)
@@ -113,11 +176,16 @@ def device_case(case):
         node = case["nodes"][t["parent"]] if t["parent"] is not None else {}
         name = t["name"]
         rule = symbolic(t, case.get("tokens", 1))
-        if not case.get("flash_replay") and not case.get("flash_ep64") and node:
+        if case.get("runner"):
+            # A surrounding model call may carry unrelated input dimensions.
+            rule = runner_shapes(node, case["tokens"], case.get("topk", 1)) if node else None
+            if not node:
+                t = dict(t, inputs=[])
+        elif not case.get("flash_replay") and not case.get("flash_ep64") and node:
             local = flash_shapes(node, case.get("tokens", 1), case.get("topk", 1))
             if local is not None:
                 rule = local
-        if case.get("sparse") and name in ("EVENT WAIT", "EVENT RECORD"):
+        if (case.get("runner") or case.get("sparse")) and name in ("EVENT WAIT", "EVENT RECORD"):
             continue
         label = name.removeprefix("aclnn").split("_")[0] or name
         if "Matmul" in name or "Addmm" in name:
@@ -143,7 +211,7 @@ def device_case(case):
                           layer=node.get("layer", "NPU"), inputs=t["inputs"],
                           copy="COPY" in name.upper() or "MEMCPY" in name.upper(),
                           rule=rule))
-    return dict(model=case.get("model"), parallel=case.get("parallel", {}), device=case.get("device"), tokens=case.get("tokens", 1),
+    return dict(model=case.get("model"), virtual_ep=case.get("virtual_ep", False), parallel=case.get("parallel", {}), device=case.get("device"), tokens=case.get("tokens", 1),
                 context=case.get("context"), dtype=case.get("dtype", "FP16"),
                 flash=case.get("flash_replay", case.get("flash_ep64", False)), sparse=case.get("sparse", False), tasks=tasks)
 

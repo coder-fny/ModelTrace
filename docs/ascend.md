@@ -20,16 +20,26 @@ python3 -m model_trace.ascend --model demo-qwen2 --tokens 4 --context 128 --outp
 ```bash
 python3 -m model_trace.native --model demo-qwen2 --parallel examples/single.json
 python3 -m model_trace.native --model demo --parallel examples/ep32.json --output moe.json
-python3 -m model_trace.native --model demo-dsv41/shape.json --parallel examples/ep64.json \
+sh demo-dsv41/fetch-tokenizer.sh
+python3 -m model_trace.native --model demo-dsv41 --parallel examples/ep64.json \
     --tokens 4 --context 129 --output flash.json --artifacts captures/flash
-op-model cases captures/flash/execution_graph.json -o captures/flash/cases.json
+op-model cases captures/flash/execution_graph.json --version 2 -o captures/flash/cases.json
+python3 -m examples.check_runner captures/flash
 ```
 
-- 模型输入支持 Hugging Face 目录或 config.json，Flash 回放使用项目的 shape.json。默认使用随机参数。标准路径调用 vLLM 的模型注册表，要求模型采用 model.layers、self_attn.attn 和标准分页 KV。设备须能容纳本地权重与缓存。
-- 并行 JSON 支持 tp、dp、ep、rank。单卡仅支持 tp=1。dp 默认为 ep，ep 必须整除 dp。rank 是逻辑 DP 编号，EP 组内编号为 rank % ep。全局批量为 bs × dp。标准 Qwen2 使用原生 Forward，Qwen3 MoE 的 EP 模拟替换专家工厂，Flash 使用下文的专用 Decoder 回放。两个 MoE 路径使用相同的本地 GMM、重复输入与均值合并，不执行跨卡通信。Flash 的压缩、位置与维度限制见下文。
+### 原生 Runner 的执行范围
+
+`model_trace.native` 在独立进程中读取 Hugging Face 目录或 config.json。使用 BF16 dummy 权重，临时配置移除量化，保留原文件。文本 Decode 不运行视觉塔，不验证生成精度。部分模型需要额外文件，例如 [DSV4.1 Flash 官方配置](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash/resolve/master/config.json) 的 Engram 需要同版本 tokenizer。上面的脚本在联网环境执行一次，离线部署时将整个 demo-dsv41 目录复制到容器。两张 Engram 表在此配置下约占 366 GiB 主机内存。配置和 tokenizer 无需下载权重。
+
+1. 用 EngineArgs 创建配置，NPUWorker 初始化单卡运行时，vLLM 注册表选择模型和原生 Forward。
+2. 从 worker 读取 KV 规格及可用布局，按引擎的 layout、group、cache 规划流程为 KV 提供 2 GiB 预算。worker.initialize_from_config 初始化缓存和各组 MetadataBuilder。
+3. 使用原生 KVCacheManager 分配块，构造一次 SchedulerOutput，每个请求带有指定长度的已计算前缀并追加一个 token。NPUModelRunner.execute_model 生成设备输入、槽位和 Attention 元数据。kv_metadata.json 保存 Forward 中观察到的长度和槽位。捕获包括 Runner 准备阶段的设备工作，未执行历史 prefill，KV 内容不代表真实 prompt。
+4. 在 vLLM 注册 NPU 自定义算子时记录复合 Forward 的 Python 实现。对这些调用直接进入上游实现并重新启用 TorchDispatchMode，展开内部算子，不重复记录包装层。CANN profiler 负责采集设备任务。依赖镜像中的 vLLM 0.34 内部接口。
+5. 并行参数支持 tp=1，dp 默认为 ep，ep 必须整除 dp。物理进程组大小为 1。虚拟 EP 通过 FusedMoEParallelConfig 分片，以 rank % ep 选择专家，在原生 AllGather dispatcher 入口用均衡本地专家编号模拟接收的 token 副本。保留本地路由算子、专家计算和合并。每次 dispatch 的 group_list 必须与场景一致。设备时间轴包含虚拟路由生成的本地张量运算，剔除 EVENT RECORD 和 EVENT WAIT。未执行 64 卡 HCCL，也不推断真实 token 倾斜或通信时延。仅支持对称负载。
+
 - 未指定 --artifacts 时只保留最终 JSON。指定后另存执行图与原始采集，供 OP-Model 联调。可用 `python3 -m model_trace.trace_view 目录1 目录2 --output trace_view.json` 离线合并多组采集。设备任务与外层算子可能多对一，无法推导的 Shape 标记为 unresolved。
 
-## 验证范围
+## 旧版 model_trace.ascend 的验证范围
 
 - 当前仅支持 demo-qwen2 尺寸的两层 Qwen2 文本主干、1 至 64 条序列、每序列解码一个 token。FP16 权重随机初始化，历史 KV 用零填充。无调度、采样、logits、权重加载或真实服务流量。
 - 使用 vLLM Ascend 算子注册、DecodeOnly 元数据、块表和每层独立 KV。预热后清零缓存，捕获第二次真实 Forward。检查输出有限、形状和逐元素一致性，以及各层缓存有非零写入。此检查针对采集前后行为一致性。
@@ -49,3 +59,13 @@ python3 -m examples.check_ascend_cases outputs/a2
 - 权重和外部输入有独立节点。张量身份、底层存储、步幅、偏移、参数树、显式写入与返回树沿用[图 v1 约定](execution-graph.md)。同一存储的后续读取依赖最近的声明写入。没有导出张量内容。
 - Qwen2 的 Attention 按层读取实际 Decode 元数据和后端配置。Q/K/V 布局描述外层输入，缓存单独记录形状、分页表和槽位。vLLM 的 LayerName 保存为原始层名字符串。输出通过第 4 个输入写入，返回 null。隐式 KV 更新标在上下文中，未伪造参数边。
 - 联调检查逐条核对 OP-Model 引用、Attention 长度、层名、写入目标、后续依赖及设备任务。用例状态 needs_adapter 表示下游还需要独立执行适配器，structural 表示视图等结构操作。导出完整度与独立性能实测是不同的验收项。
+
+## A2 验证记录
+
+测试使用 ModelScope 的 deepseek-ai/DeepSeek-V4.1-Flash 配置，TP1、DP64、EP64、rank 3，本地 bs=4，context=129。以下数据对应单次 execute_model 的采集。
+
+- 原生 Attention、SWA、Indexer、State 四类 Builder 生成的 51 份 KV 元数据中，序列长度均为 130。48 份有非负槽位，另外 3 份 Compressor 环形状态不使用逐 token 槽位。
+- 40 层共 40 次 Sparse Flash MLA、80 次 GMM、8 次 Lightning Indexer。每层 6 个本地专家，每个专家 4 行。Indexer 层号与配置中的 index_source_layer_ids 一致。
+- 设备时间轴 2,631 项，36 项缺少直接关联的 dispatcher 算子，标记 unresolved。已关联任务显示 dispatcher 边界的形状。bs 由算子规则推导，未识别的维度保留采集值。
+- OP-Model v2 将 4,916 次调用归并成 453 个用例，拒绝 0 个。其中 442 个 needs_adapter，11 个 structural。联调检查逐条对照算子名、引用和依赖，没有执行单算子性能测试。
+- 同入口另测了仓库中的 Qwen2 单卡和 Qwen3 MoE EP32。新架构需由镜像原生支持，当前层定位要求能找到唯一匹配层数的 layers 容器。虚拟通信适配的是 Ascend FusedMoE 的均衡接收路径，未覆盖任意自定义分布式后端。
