@@ -8,7 +8,7 @@ section{margin-top:14px;background:white;border:1px solid #d7e1eb;border-radius:
 button,input,select{font:inherit;color:inherit;background:white;border:1px solid #cddae5;border-radius:6px;padding:6px 10px;cursor:pointer}
 button:hover,select:hover{background:#e4effa}input[type=number]{width:86px;cursor:text}
 input[type=checkbox]{accent-color:#156c72}.push{margin-left:auto}nav{padding:11px 15px;border-bottom:1px solid #e1e8ef}nav:last-child{border:0}
-#plot{overflow:auto;padding:12px 14px 5px}.lane{display:flex;gap:3px;min-width:max-content;margin-bottom:5px;align-items:center}
+#plot{max-height:48vh;overflow:auto;padding:12px 14px 5px}.lane{display:flex;gap:3px;min-width:max-content;margin-bottom:5px;align-items:center}
 .left{width:86px;font:bold 12px monospace;position:sticky;left:0;z-index:2;background:white;height:52px;display:flex;align-items:center}
 .tile{flex:none;color:white;border:0;border-radius:4px;font:bold 12px/20px -apple-system,sans-serif;padding:4px 0;height:52px;white-space:nowrap;overflow:hidden}
 .tile span{display:block;font:11px/18px monospace;opacity:.88}.tile:hover{filter:brightness(1.11)}.on{box-shadow:inset 0 0 0 2px white;outline:2px solid #14293d}
@@ -32,18 +32,18 @@ td:first-child{font-weight:bold}tr.active{background:#dff5f1}tbody tr:hover{back
 <div class="note">单步 Decode · 输入为关联算子的逻辑张量，输出按算子语义推导。KV 行显示写入的缓存布局。固定 Context，批量变化可能改变内核选择和拷贝次数。图中不展示耗时。</div></main>
 <script>
 const cases=__TRACE_DATA__,$=id=>document.getElementById(id);
-const labels={Embedding:'Embed',RmsNorm:'RMS',qkv:'QKV',InplaceCopy:'Copy',MEMCPY:'Memcpy',_triton_rope:'RoPE',ScatterPaKvCache:'KV 写入',FusedInferAttentionScoreV3:'Attention',o_proj:'O Proj',AddRmsNormBias:'Add RMS',gate_up:'Gate Up',SwiGlu:'SwiGLU',down:'Down'};
+const labels={qa:'Q A',qb:'Q B',oa:'O A',ob:'O B',gate:'Gate',up:'GMM Up',shared_up:'Shared Up',shared_down:'Shared Down',Embedding:'Embed',RmsNorm:'RMS',qkv:'QKV',InplaceCopy:'Copy',MEMCPY:'Memcpy',_triton_rope:'RoPE',ScatterPaKvCache:'KV 写入',FusedInferAttentionScoreV3:'Attention',o_proj:'O Proj',AddRmsNormBias:'Add RMS',gate_up:'Gate Up',SwiGlu:'SwiGLU',down:'Down'};
 const groups={'矩阵乘':'#365fb0','位置编码':'#b35e2d','注意力 / KV':'#007a74','归一化':'#7a52a4','激活 / 嵌入':'#426477','数据拷贝':'#728696'};
 const group=t=>t.copy?'数据拷贝':/MatMul|addmm|matmul/i.test(t.name)?'矩阵乘':/rope/i.test(t.name)?'位置编码':/attention|cache/i.test(t.name)?'注意力 / KV':/norm/i.test(t.name)?'归一化':'激活 / 嵌入';
 const add=(p,tag,text,cls='')=>{let v=document.createElement(tag);v.textContent=text;v.className=cls;p.append(v);return v};
-const label=t=>labels[t.label]||t.label, num=t=>String(t.index+1).padStart(2,'0');
+const label=t=>(base.flash&&t.label==="down"?"GMM Down":labels[t.label]||t.label), num=t=>String(t.index+1).padStart(2,'0');
 function shapes(arr,b){return arr?.length?arr.map(s=>'['+s.map(x=>typeof x==='string'&&b?parseInt(x.slice(0,-1)||1)*b:x).join('×')+']').join('  '):'—'}
 function io(t,b){return [shapes(t.rule?.inputs||(b===base.tokens?t.inputs:null),b),shapes(t.rule?.outputs,b)]}
 let base,selected,batch,visible=[];
 function init(i){
  base=cases[i];selected=base.tasks.find(t=>/FusedInferAttention/.test(t.name))||base.tasks[0];batch=base.tokens;
 $('title').textContent=base.model+'  /  Decode';$('platform').textContent=base.device+'　·　NPU';
-$('meta').textContent='捕获 Batch '+base.tokens+'　·　Context '+base.context+'　·　FP16　·　单次采集';
+$('meta').textContent='捕获 Batch '+base.tokens+'　·　Context '+base.context+'　·　'+base.dtype.toUpperCase()+(base.flash?'　·　原生 mHC 与本地专家，跳过稀疏注意力，模拟路由与合并。Shape 对应外层调用。':'　·　单次采集');
 $('batch').value=batch;
  render()
 }

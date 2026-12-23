@@ -103,6 +103,20 @@ class AscendTests(unittest.TestCase):
         self.assertEqual(project(symbolic(task, 64)["inputs"], 4), [[4, 64], [64, 256]])
         self.assertIsNone(symbolic(dict(launch="unknown", inputs=[]), 4))
 
+    def test_flash_group_rows_and_hc(self):
+        from model_trace.device_shapes import flash_shapes, project
+        node = dict(op="npu.npu_grouped_matmul.default",
+                    inputs=[dict(tensor=dict(shape=s)) for s in
+                            ([24, 5120], [6, 5120, 4608], [6])],
+                    output=[dict(shape=[24, 4608])])
+        rule = flash_shapes(node, 4)
+        self.assertEqual(project(rule["inputs"], 64), [[384, 5120], [6, 5120, 4608], [6]])
+        self.assertEqual(project(rule["outputs"], 1), [[6, 4608]])
+        post = dict(op="_C_ascend.npu_hc_post.default",
+                    inputs=[dict(tensor=dict(shape=[1, 4, 4, 5120]))],
+                    output=dict(shape=[1, 4, 4, 5120]))
+        self.assertEqual(flash_shapes(post, 4)["outputs"], [[1, "B", 4, 5120]])
+
     def test_device_only(self):
         from model_trace.device_shapes import device_trace
         trace = device_trace(dict(tokens=4, tasks=[dict(name=name) for name in ("A", "B")]))

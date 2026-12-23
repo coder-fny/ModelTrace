@@ -55,6 +55,34 @@ def project(shapes, batch):
             for shape in shapes]
 
 
+def flash_shapes(node, batch):
+    """Logical dispatch boundary of a Flash device task, including list-valued GMM."""
+    op = node.get("op", "").split(".")
+    if len(op) != 3:
+        return None
+    name = op[1]
+    inputs = [e["tensor"]["shape"].copy() for e in node["inputs"]]
+    out = node["output"]
+    outputs = [v["shape"].copy() for v in (out if isinstance(out, list) else [out]) if v]
+    axis = int(name in ("npu_hc_post", "mean"))
+    out_axis = int(name == "npu_hc_post")
+    if name in ("npu_hc_post", "add"):
+        dynamic = inputs
+    elif name == "npu_hc_pre_v3":
+        dynamic = inputs[:1] + inputs[4:]
+    elif name in ("matmul", "npu_rms_norm", "npu_grouped_matmul", "npu_swiglu",
+                  "topk", "repeat", "mean"):
+        dynamic = inputs[:1]
+    else:
+        return None
+    for tensors, dim in ((dynamic, axis), (outputs, out_axis)):
+        for shape in tensors:
+            if len(shape) <= dim or shape[dim] not in (batch, 6*batch):
+                return None
+            shape[dim] = "B" if shape[dim] == batch else "6B"
+    return dict(inputs=inputs, outputs=outputs)
+
+
 def device_case(case):
     tasks = []
     for i, t in enumerate(case["tasks"]):
@@ -64,12 +92,18 @@ def device_case(case):
         if "Matmul" in name or "Addmm" in name:
             label = next((k for k in ("qkv", "o_proj", "gate_up", "down")
                           if any(k in w for w in node.get("weights", []))), label)
+        rule = symbolic(t, case.get("tokens", 1))
+        if case.get("flash_ep64"):
+            rule = flash_shapes(node, case["tokens"])
+            if "Matmul" in name and node.get("weights"):
+                label = node["weights"][0].split(".")[-1]
         tasks.append(dict(index=i, name=name, label=label, stream=t["stream"], kind=t["kind"],
                           layer=node.get("layer", "NPU"), inputs=t["inputs"],
                           copy="COPY" in name.upper() or "MEMCPY" in name.upper(),
-                          rule=symbolic(t, case.get("tokens", 1))))
+                          rule=rule))
     return dict(model=case.get("model"), device=case.get("device"), tokens=case.get("tokens", 1),
-                context=case.get("context"), tasks=tasks)
+                context=case.get("context"), dtype=case.get("dtype", "FP16"),
+                flash=case.get("flash_ep64", False), tasks=tasks)
 
 
 def device_trace(case):
