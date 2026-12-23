@@ -83,6 +83,12 @@ def load_case(directory):
     if graph.exists():
         root = json.loads(graph.read_text())
         run = root["runs"][0]
+        for node in run["nodes"]:
+            if "dispatch_id" in node:
+                target = data["nodes"][node["dispatch_id"]]
+                if target["op"] != node["op"]:
+                    raise ValueError("Execution graph does not match dispatcher capture")
+                target["module"] = node.get("module", "")
         data["parallel"] = {k: run.get(k, 1) for k in ("tp", "dp", "ep", "rank")}
         data["topk"] = root.get("model_config", {}).get("num_experts_per_tok") or 1
     return summarize(data, json.loads((directory / "trace.json").read_text()))

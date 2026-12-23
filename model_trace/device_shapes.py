@@ -106,6 +106,8 @@ def flash_shapes(node, batch, topk=6):
 
 
 def device_case(case):
+    from model_trace.modules import module_roles
+    roles = module_roles(case["nodes"], case.get("topk", 1) > 1)
     tasks = []
     for i, t in enumerate(case["tasks"]):
         node = case["nodes"][t["parent"]] if t["parent"] is not None else {}
@@ -137,7 +139,7 @@ def device_case(case):
             if label == "weight":
                 label = node["weights"][0].split(".")[-2]
         tasks.append(dict(index=len(tasks), name=name, ts=t["ts"], dur=t["dur"],
-                          dispatch_id=t["parent"], op=node.get("op"), label=label, stream=t["stream"], kind=t["kind"],
+                          dispatch_id=t["parent"], module=roles.get(t["parent"], "Other"), op=node.get("op"), label=label, stream=t["stream"], kind=t["kind"],
                           layer=node.get("layer", "NPU"), inputs=t["inputs"],
                           copy="COPY" in name.upper() or "MEMCPY" in name.upper(),
                           rule=rule))
