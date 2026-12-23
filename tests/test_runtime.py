@@ -1,0 +1,41 @@
+import unittest
+import torch
+
+from model_trace.chrome import profile
+from model_trace.device_shapes import device_case
+from model_trace.runtime import Parallel, Pages
+
+
+class RuntimeTests(unittest.TestCase):
+    def test_parallel(self):
+        for ep in (32, 64):
+            s = Parallel(dp=64, ep=ep, rank=35).scenario(4, 129, 256, 8)
+            self.assertEqual(s["global_batch"], 256)
+            self.assertEqual(s["ep_rank"], 35 % ep)
+            self.assertEqual(s["route"]["expert_tokens"], [ep//8]*(256//ep))
+        for kw in (dict(tp=2), dict(dp=3, ep=2), dict(rank=-1)):
+            with self.assertRaises(ValueError):
+                Parallel(**kw)
+
+    def test_pages(self):
+        for length in (1, 64, 128, 129, 513):
+            pages = Pages(3, length)
+            table, slots = pages.mapping("cpu")
+            x = pages.allocate(2, 8, device="cpu", dtype=torch.float32)
+            self.assertEqual(table.numel(), x.shape[0])
+            x[slots[:,0], slots[:,1]] = 1
+            self.assertTrue(pages.active(x).eq(1).all())
+            self.assertEqual(int(x.sum()), 48)
+
+    def test_chrome(self):
+        node = dict(op="npu.npu_grouped_matmul.default",
+                    inputs=[dict(tensor=dict(shape=s)) for s in [[32,256],[4,256,128],[4]]],
+                    output=[dict(shape=[32,128])])
+        tasks = [dict(ts=ts, dur=3.25, stream=stream, kind="KERNEL", name="GMM",
+                      parent=0, launch=None, inputs=[]) for ts,stream in [(5,2),(6,3)]]
+        case = device_case(dict(nodes=[node], tasks=tasks, tokens=4, topk=8))
+        a,b = [t for t in profile([case])["traceEvents"] if t["ph"]=="X"]
+        self.assertEqual((a["ts"], b["ts"], b["dur"]), (0,1,3.25))
+        self.assertNotEqual(a["tid"], b["tid"])
+        self.assertEqual(a["args"]["inputs"], "[8*bs, 256] [4, 256, 128] [4]")
+        self.assertEqual(a["args"]["outputs_actual"], "[32, 128]")

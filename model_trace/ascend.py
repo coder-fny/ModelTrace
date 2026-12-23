@@ -1,4 +1,7 @@
-"""Single-rank, real Ascend decode for the bundled small Qwen2 configuration."""
+"""Ascend eager decode for vLLM decoders with standard paged attention."""
+from model_trace.runtime import Pages, Parallel
+from contextlib import nullcontext
+from unittest.mock import patch
 import argparse
 import json
 import os
@@ -12,9 +15,9 @@ def decode_metadata(model, cfg, n, context):
 
     hf = cfg.model_config.hf_text_config
     block = cfg.cache_config.block_size
-    pages = context // block + 1
-    table = torch.arange(n * pages, dtype=torch.int32).view(n, pages)
-    slots = torch.arange(n, dtype=torch.int32) * (pages * block) + context
+    plan = Pages(n, context+1, block)
+    table, coords = plan.mapping("npu")
+    slots = coords[:,0]*block + coords[:,1]
     lens = torch.full((n,), context + 1, dtype=torch.int32)
     meta = AscendMetadata(
         attn_state=AscendAttentionState.DecodeOnly, num_actual_tokens=n,
@@ -25,8 +28,8 @@ def decode_metadata(model, cfg, n, context):
     metadata = {}
     for layer in model.model.layers:
         attn = layer.self_attn.attn
-        attn.kv_cache = torch.zeros(2, n * pages, block, hf.num_key_value_heads,
-                                    hf.hidden_size // hf.num_attention_heads)
+        attn.kv_cache = plan.allocate(attn.impl.num_kv_heads, attn.impl.head_size,
+                                      planes=2, device="npu", dtype=cfg.model_config.dtype)
         metadata[attn.layer_name] = meta
     return metadata
 
@@ -73,15 +76,21 @@ def measure(model, cfg, args):
             phase="decode", source="AscendMetadata", q_layout="TND", kv_layout="TND",
             q_lens=[b-a for a, b in zip([0]+lengths, lengths)], kv_lens=meta.seq_lens_list,
             num_heads=hf.num_attention_heads, num_kv_heads=hf.num_key_value_heads,
-            head_dim=hf.hidden_size // hf.num_attention_heads, scale=attn.impl.scale,
+            head_dim=attn.impl.head_size, scale=attn.impl.scale,
             causal=meta.causal, sliding_window=attn.impl.sliding_window,
             block_size=cfg.cache_config.block_size, block_table=meta.block_tables.cpu().tolist(),
             slot_mapping=meta.slot_mapping.cpu().tolist(), cache_shape=list(attn.kv_cache.shape),
             cache_layout="2,blocks,block_size,kv_heads,head_dim", cache_update="implicit")
     from model_trace.execution import execution_graph
     graph = execution_graph(recorder.schemas, config=hf, capture_method="torch_dispatch",
-        runs=[dict(tokens=n, context=args.context, rank=0, ep=1, dp=1, global_batch=n,
-                   route={}, nodes=recorder.graph_nodes)])
+        runs=[dict(args.scenario, nodes=recorder.graph_nodes)])
+    if args.moe:
+        for node in recorder.graph_nodes:
+            if ".experts" in node.get("module", ""):
+                node["origin"] = "synthetic_ep"
+            if "grouped_matmul" in node["op"]:
+                node["op_context"] = dict(group_rows=args.scenario["route"]["expert_tokens"],
+                                          weight_axes="GKN", source="simulated")
     return dict(graph=graph, nodes=recorder.nodes(), output_shape=list(out.shape), reference_equal=True,
                 kv_nonzero=kv, attention=type(layers[0].self_attn.attn.impl).__name__)
 
@@ -123,7 +132,13 @@ def run(args):
             init_ascend_model_parallel(cfg.parallel_config)
             init_device_properties_triton()
             with torch.no_grad(), set_default_torch_dtype(cfg.model_config.dtype), torch.device("npu"):
-                model = cls(vllm_config=cfg).eval()
+                adapter = nullcontext()
+                if args.moe:
+                    from model_trace.experts import qwen_factory
+                    from vllm.model_executor.models import qwen3_moe
+                    adapter = patch.object(qwen3_moe, "FusedMoEFactory", qwen_factory(args.scenario))
+                with adapter:
+                    model = cls(vllm_config=cfg).eval()
                 for p in model.parameters():
                     p.uniform_(-0.01, 0.01)
                 data = measure(model, cfg, args)
@@ -153,6 +168,12 @@ def main():
         parser.error("This real allocation path supports the demo-qwen2 dimensions only")
     if not 1 <= args.tokens <= 64 or not 0 <= args.context < min(512, config["max_position_embeddings"]):
         parser.error("Expected 1..64 sequences and a valid context below 512")
+    args.moe = False
+    args.scenario = Parallel().scenario(args.tokens, args.context)
+    export(args)
+
+
+def export(args):
     args.output.mkdir(parents=True, exist_ok=True)
     if any(args.output.iterdir()):
         parser.error("Choose an empty output directory")

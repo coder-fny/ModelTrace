@@ -13,6 +13,22 @@ python3 -m model_trace.ascend --model demo-qwen2 --tokens 4 --context 128 --outp
 
 本功能针对 demo-qwen2 的单步 Decode。逻辑输入取自与设备任务相关联的最内层算子。依据算子语义标记批量轴，权重、头数、头维和位置表保持不变。每条序列占用的 KV 页数由基准采集的块表确定，页数乘以 Batch 得到缓存首维。输出按算子规则推导，未识别的规则显示缺失。保留基准任务顺序，其他批量的拷贝任务和内核选择可能不同。物理内存格式、隐式工作区和耗时不在推导范围内。
 
+## 从模型配置生成 Chrome 设备时间轴
+
+在已安装 vLLM Ascend 及自定义算子的 A2 环境执行。默认输出单个 `trace_view.json`。在 `chrome://tracing` 点 Load，选择文件。点击设备事件，`inputs`、`outputs` 显示按本地批量 bs 表示的逻辑 Shape，`inputs_actual`、`outputs_actual` 显示采集批量对应值。时间来自 CANN 的真实设备任务，按 Stream 分轨，包含采集开销影响。多次独立采集各自对齐首个任务，不能据此判断不同进程间的并发。
+
+```bash
+python3 -m model_trace.native --model demo-qwen2 --parallel examples/single.json
+python3 -m model_trace.native --model demo --parallel examples/ep32.json --output moe.json
+python3 -m model_trace.native --model demo-dsv41/shape.json --parallel examples/ep64.json \
+    --tokens 4 --context 129 --output flash.json --artifacts captures/flash
+op-model cases captures/flash/execution_graph.json -o captures/flash/cases.json
+```
+
+- 模型输入支持 Hugging Face 目录或 config.json，Flash 回放使用项目的 shape.json。默认使用随机参数。标准路径调用 vLLM 的模型注册表，要求模型采用 model.layers、self_attn.attn 和标准分页 KV。设备须能容纳本地权重与缓存。
+- 并行 JSON 支持 tp、dp、ep、rank。单卡仅支持 tp=1。dp 默认为 ep，ep 必须整除 dp。rank 是逻辑 DP 编号，EP 组内编号为 rank % ep。全局批量为 bs × dp。标准 Qwen2 使用原生 Forward，Qwen3 MoE 的 EP 模拟替换专家工厂，Flash 使用下文的专用 Decoder 回放。两个 MoE 路径使用相同的本地 GMM、重复输入与均值合并，不执行跨卡通信。Flash 的压缩、位置与维度限制见下文。
+- 未指定 --artifacts 时只保留最终 JSON。指定后另存执行图与原始采集，供 OP-Model 联调。可用 `python3 -m model_trace.trace_view 目录1 目录2 --output trace_view.json` 离线合并多组采集。设备任务与外层算子可能多对一，无法推导的 Shape 标记为 unresolved。
+
 ## 验证范围
 
 - 当前仅支持 demo-qwen2 尺寸的两层 Qwen2 文本主干、1 至 64 条序列、每序列解码一个 token。FP16 权重随机初始化，历史 KV 用零填充。无调度、采样、logits、权重加载或真实服务流量。

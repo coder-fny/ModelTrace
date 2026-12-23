@@ -78,12 +78,22 @@ def summarize(data, trace):
 
 
 def load_case(directory):
-    return summarize(*(json.loads((directory / name).read_text())
-                       for name in ("dispatch.json", "trace.json")))
+    data = json.loads((directory / "dispatch.json").read_text())
+    graph = directory / "execution_graph.json"
+    if graph.exists():
+        root = json.loads(graph.read_text())
+        run = root["runs"][0]
+        data["parallel"] = {k: run.get(k, 1) for k in ("tp", "dp", "ep", "rank")}
+        data["topk"] = root.get("model_config", {}).get("num_experts_per_tok") or 1
+    return summarize(data, json.loads((directory / "trace.json").read_text()))
 
 
 def combine(directories, output):
     cases = [load_case(p) for p in directories]
+    if Path(output).suffix == ".json":
+        from model_trace.chrome import write
+        write(output, [device_case(c) for c in cases])
+        return cases
     template = Path(__file__).with_name("trace_view.html").read_text(encoding="utf8")
     payload = json.dumps([device_case(c) for c in cases]).replace("<", r"\u003c")
     Path(output).write_text(template.replace("__TRACE_DATA__", payload), encoding="utf8")
@@ -94,6 +104,8 @@ def build(directory):
     directory = Path(directory)
     data, = combine([directory], directory / "trace_view.html")
     case = device_case(data)
+    from model_trace.chrome import write
+    write(directory / "trace_view.json", [case])
     (directory / "device_trace.json").write_text(json.dumps(device_trace(case)))
     print(f"{len(case['tasks'])} device tasks")
 

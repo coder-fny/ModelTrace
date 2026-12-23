@@ -1,5 +1,6 @@
 """Ascend DSV4.1 single-token sparse replay. Import after Ascend initialization."""
 from types import SimpleNamespace as NS
+from model_trace.runtime import Pages
 
 import torch
 from torch import nn
@@ -42,13 +43,6 @@ def rotary(n, pos):
         device="npu", dtype=torch.bfloat16) for v in (angles.cos(), angles.sin()))
 
 
-def page_table(n, length):
-    pages = (length + BLOCK - 1) // BLOCK
-    table = ints(list(range(n*pages))).view(n, pages)
-    slots = ints([[i*pages+pages-1, (length-1) % BLOCK] for i in range(n)])
-    return table, slots
-
-
 def metadata(n, pos, r):
     """Build native device planning tensors separately from the measured decode."""
     size = pos + 1
@@ -56,7 +50,7 @@ def metadata(n, pos, r):
         raise ValueError("Capture on the second C2 token to exercise cache publication")
     cu = ints(list(range(n+1)))
     lens = ints([size]*n)
-    table, slots = page_table(n, size)
+    table, slots = Pages(n, size, BLOCK).mapping("npu")
     cos, sin = rotary(n, pos)
     swa = NS(num_actual_tokens=n, num_reqs=n, positions=ints([pos]*n), block_table=table,
              slot_mapping=slots, query_start_loc=cu, seq_lens=lens, ori_sparse_indices=None,
@@ -68,7 +62,7 @@ def metadata(n, pos, r):
         length = size // r
         compressed = ints([length]*n)
         residual = ints([size%2]*n) if r == 2 else None
-        table, slots = page_table(n, length)
+        table, slots = Pages(n, length, BLOCK).mapping("npu")
         long = NS(num_reqs=n, block_table=table, slot_mapping=slots, cache_seq_lens=compressed,
                   cmp_residual=residual, max_query_len=1, max_cache_seq_len=length, query_start_loc=cu)
         long.qli_metadata = op.npu_quant_lightning_indexer_v2_metadata(
@@ -146,19 +140,17 @@ class SparseAttention(nn.Module):
     def prepare(self, meta):
         self.meta = meta
         n = meta.swa.num_reqs
-        def cache(table, d, dtype=torch.bfloat16):
-            shape = (table.numel(), BLOCK, 1, d)
-            if dtype == torch.int8:
-                return torch.randint(-32, 33, shape, device="npu", dtype=dtype)
-            return torch.empty(shape, device="npu", dtype=dtype).uniform_(-.1, .1)
-        self.swa = cache(meta.swa.block_table, WIDTH)
+        def cache(length, d, dtype=torch.bfloat16):
+            data = Pages(n, length, BLOCK).allocate(1, d, device="npu", dtype=dtype)
+            return data.random_(-32, 33) if dtype == torch.int8 else data.uniform_(-.1, .1)
+        self.swa = cache(self.context+1, WIDTH)
         self.dsa_attn = NS(swa_cache_layer=NS(kv_cache=self.swa))
         self.long_kv_cache = NS(kv_cache=None)
         if self.ratio:
-            table = meta.attention.block_table
-            self.long_kv_cache.kv_cache = cache(table, WIDTH)
-            key = cache(table, INDEX_DIM, torch.int8)
-            scale = cache(table, 1, torch.float16).abs_()
+            length = meta.attention.max_cache_seq_len
+            self.long_kv_cache.kv_cache = cache(length, WIDTH)
+            key = cache(length, INDEX_DIM, torch.int8)
+            scale = cache(length, 1, torch.float16).abs_()
             self.indexer.k_cache = NS(kv_cache=(key, scale))
             if self.ratio == 2:
                 from vllm_ascend.models.deepseek_v41.cache_config import STATE_RING_ROWS
@@ -188,9 +180,8 @@ class SparseAttention(nn.Module):
 def check_cache(a):
     """Check all active rows after they were cleared between reference and capture."""
     def active(data, meta):
-        rows = data.flatten(0, 1).view(meta.num_reqs, -1, data.shape[-1])
-        return rows[:, (meta.max_cache_seq_len if hasattr(meta, "max_cache_seq_len")
-                        else a.context+1)-1]
+        length = getattr(meta, "max_cache_seq_len", a.context+1)
+        return Pages(meta.num_reqs, length, BLOCK).active(data)
 
     planes = [("swa", active(a.swa, a.meta.swa))]
     if a.ratio:

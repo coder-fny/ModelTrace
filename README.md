@@ -8,6 +8,12 @@
 
 ## 昇腾 A2 实机捕获
 
+[统一入口与并行配置](docs/ascend.md) 默认输出可由 chrome://tracing 加载的原生设备时间轴。
+
+```bash
+python3 -m model_trace.native --model demo-qwen2 --parallel examples/single.json --output trace_view.json
+```
+
 [原生 Forward 与交互式 Trace View](docs/ascend.md) 支持在装有 vLLM Ascend 的 A2 环境中执行两层 Qwen2 Decode，采集主机调用和设备任务。此入口实际使用 NPU。
 
 ```bash

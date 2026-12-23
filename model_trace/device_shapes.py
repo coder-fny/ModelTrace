@@ -55,7 +55,7 @@ def project(shapes, batch):
             for shape in shapes]
 
 
-def flash_shapes(node, batch):
+def flash_shapes(node, batch, topk=6):
     """Logical dispatch boundary of a Flash device task, including list-valued GMM."""
     op = node.get("op", "").split(".")
     if len(op) != 3:
@@ -99,9 +99,9 @@ def flash_shapes(node, batch):
         return None
     for tensors, dim in ((dynamic, axis), (outputs, out_axis)):
         for shape in tensors:
-            if len(shape) <= dim or shape[dim] not in (batch, 6*batch):
+            if len(shape) <= dim or shape[dim] not in (batch, topk*batch):
                 return None
-            shape[dim] = "B" if shape[dim] == batch else "6B"
+            shape[dim] = "B" if shape[dim] == batch else f"{topk}B"
     return dict(inputs=inputs, outputs=outputs)
 
 
@@ -110,14 +110,18 @@ def device_case(case):
     for i, t in enumerate(case["tasks"]):
         node = case["nodes"][t["parent"]] if t["parent"] is not None else {}
         name = t["name"]
+        rule = symbolic(t, case.get("tokens", 1))
+        if not case.get("flash_replay") and not case.get("flash_ep64") and node:
+            local = flash_shapes(node, case.get("tokens", 1), case.get("topk", 1))
+            if local is not None:
+                rule = local
         if case.get("sparse") and name in ("EVENT WAIT", "EVENT RECORD"):
             continue
         label = name.removeprefix("aclnn").split("_")[0] or name
         if "Matmul" in name or "Addmm" in name:
             label = next((k for k in ("qkv", "o_proj", "gate_up", "down")
                           if any(k in w for w in node.get("weights", []))), label)
-        rule = symbolic(t, case.get("tokens", 1))
-        if case.get("flash_ep64"):
+        if case.get("flash_replay", case.get("flash_ep64")):
             rule = flash_shapes(node, case["tokens"])
             if "Matmul" in name and node.get("weights"):
                 label = node["weights"][0].split(".")[-1]
@@ -132,13 +136,14 @@ def device_case(case):
                 label = "SWA" if sizes == 7 else "MLA C2" if sizes == 12 else "MLA C1"
             if label == "weight":
                 label = node["weights"][0].split(".")[-2]
-        tasks.append(dict(index=len(tasks), name=name, label=label, stream=t["stream"], kind=t["kind"],
+        tasks.append(dict(index=len(tasks), name=name, ts=t["ts"], dur=t["dur"],
+                          dispatch_id=t["parent"], op=node.get("op"), label=label, stream=t["stream"], kind=t["kind"],
                           layer=node.get("layer", "NPU"), inputs=t["inputs"],
                           copy="COPY" in name.upper() or "MEMCPY" in name.upper(),
                           rule=rule))
-    return dict(model=case.get("model"), device=case.get("device"), tokens=case.get("tokens", 1),
+    return dict(model=case.get("model"), parallel=case.get("parallel", {}), device=case.get("device"), tokens=case.get("tokens", 1),
                 context=case.get("context"), dtype=case.get("dtype", "FP16"),
-                flash=case.get("flash_ep64", False), sparse=case.get("sparse", False), tasks=tasks)
+                flash=case.get("flash_replay", case.get("flash_ep64", False)), sparse=case.get("sparse", False), tasks=tasks)
 
 
 def device_trace(case):

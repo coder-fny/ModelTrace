@@ -10,7 +10,8 @@ from torch import nn
 
 from model_trace.dispatch import DispatchRecorder
 from model_trace.execution import execution_graph
-from model_trace.routing import routing
+from model_trace.runtime import Parallel
+from model_trace.experts import ExpertReplay
 
 
 def weight(*shape, dtype=torch.bfloat16):
@@ -47,29 +48,16 @@ class ProjectionProxy(nn.Module):
         return linear(y.flatten(1), self.ob)
 
 
-class LocalExperts(nn.Module):
-    def __init__(self, c):
+class Shared(nn.Module):
+    def __init__(self, h, m):
         super().__init__()
-        h, m = c.hidden_size, c.moe_intermediate_size
-        self.gate = weight(c.n_routed_experts, h)
-        self.up = weight(6, 2*m, h)
-        self.down = weight(6, h, m)
         self.shared_up = weight(2*m, h)
         self.shared_down = weight(h, m)
 
-    def forward(self, x, **kwargs):
+    def forward(self, x):
         import torch_npu
         linear = nn.functional.linear
-        # Exercise the gate, but use deterministic balanced traffic for the local rank.
-        linear(x, self.gate).topk(6)
-        def gmm(a, w):
-            return torch_npu.npu_grouped_matmul(
-                [a], [w.transpose(1, 2)], group_list=self.counts, split_item=3,
-                group_type=0, group_list_type=1)[0]
-        up = gmm(x.repeat(6, 1), self.up)
-        down = gmm(torch_npu.npu_swiglu(up, dim=-1), self.down)
-        shared = linear(torch_npu.npu_swiglu(linear(x, self.shared_up), dim=-1), self.shared_down)
-        return down.view(6, len(x), -1).mean(0) + shared
+        return linear(torch_npu.npu_swiglu(linear(x, self.shared_up), dim=-1), self.shared_down)
 
 
 def decoder(c, ratio=None):
@@ -92,7 +80,11 @@ def decoder(c, ratio=None):
     else:
         from model_trace.flash_sparse import SparseAttention
         layer.self_attn = SparseAttention(c, ratio)
-    layer.mlp = LocalExperts(c)
+    h, m = c.hidden_size, c.moe_intermediate_size
+    gate = nn.Linear(h, c.n_routed_experts, bias=False, device="npu", dtype=torch.bfloat16)
+    gate.weight.uniform_(-.01, .01)
+    layer.mlp = ExpertReplay(gate, Shared(h, m), h, m, c.num_experts_per_tok,
+                             [0]*(c.n_routed_experts//c.parallel.ep), torch.bfloat16)
     return layer
 
 
@@ -113,7 +105,8 @@ class Stack(nn.Module):
 def capture(model, c, n, dest, context=128):
     import torch_npu
     dest.mkdir(parents=True, exist_ok=False)
-    route = routing(384, 6, 64, n, 0)
+    scenario = c.parallel.scenario(n, context, c.n_routed_experts, c.num_experts_per_tok)
+    route = scenario["route"]
     counts = torch.tensor(route["expert_tokens"], dtype=torch.int64, device="npu")
     for layer in model.layers:
         layer.mlp.counts = counts
@@ -157,16 +150,15 @@ def capture(model, c, n, dest, context=128):
         if "grouped_matmul" in node["op"]:
             node["op_context"] = dict(group_rows=route["expert_tokens"], weight_axes="GKN",
                 grouping="rows_per_local_expert", source="simulated")
-    run = dict(tokens=n, ep=64, dp=64, rank=0, global_batch=n*64, context=context, cache_checks=checks,
-               route=route, nodes=rec.graph_nodes, reference_equal=True, output_shape=list(out.shape))
+    run = dict(scenario, cache_checks=checks, nodes=rec.graph_nodes, reference_equal=True, output_shape=list(out.shape))
     import vllm
     info = dict(dtype="BF16", vllm=vllm.__version__,
-                flash_ep64=True, model="DSV4.1 Flash · EP64 rank 0 · partial", device=torch.npu.get_device_name(0),
+                flash_replay=True, model=f"DSV4.1 Flash · EP{c.parallel.ep} rank {c.parallel.rank} · partial", device=torch.npu.get_device_name(0),
                 torch=str(torch.__version__), torch_npu=str(torch_npu.__version__),
                 depth=len(model.layers), weights="random", backend="vLLM Ascend",
                 scope="Ascend decoder forward, Q/O projections only, balanced repeated local input and mean combine. No sparse attention, KV, Engram or HCCL.")
     if model.sparse:
-        info.update(sparse=True, scope="Native Ascend sparse kernels, synthetic history, independent KV sources, EP64 local simulation. No Engram or HCCL.")
+        info.update(sparse=True, scope="Native Ascend sparse kernels, synthetic history, independent KV sources, local EP simulation. No Engram or HCCL.")
     graph = execution_graph(rec.schemas, config=c, runs=[run], capture_method="torch_dispatch", **info)
     (dest / "execution_graph.json").write_text(json.dumps(graph, allow_nan=False))
     (dest / "dispatch.json").write_text(json.dumps(dict(info, tokens=n, context=context, nodes=rec.nodes())))
@@ -190,6 +182,18 @@ def main():
         parser.error("C2 publication requires an odd decode position in 1..2047")
     if any(not 1 <= n <= 64 for n in args.tokens):
         parser.error("Expected batch sizes from 1 to 64")
+    cfg = Path(__file__).resolve().parents[1] / "demo-dsv41/shape.json"
+    args.parallel = Parallel(dp=64, ep=64)
+    replay(args, json.loads(cfg.read_text())["text_config"], args.tokens)
+
+
+@torch.no_grad()
+def replay(args, config, tokens, direct=False):
+    c = SimpleNamespace(**config, parallel=args.parallel)
+    if (c.hidden_size, c.q_lora_rank, c.head_dim, c.num_attention_heads, c.o_groups,
+            c.o_lora_rank, c.hc_mult, c.num_experts_per_tok) != (5120,1280,512,64,8,1024,4,6):
+        raise ValueError("Unsupported Flash projection geometry")
+    args.parallel.scenario(tokens[0], args.context, c.n_routed_experts, c.num_experts_per_tok)
     import torch_npu
     from vllm_ascend.utils import bootstrap_custom_op_env
     bootstrap_custom_op_env(include_vendor_lib=True)
@@ -198,11 +202,9 @@ def main():
     from vllm_ascend.utils import adapt_patch
     adapt_patch()
     import vllm_ascend.vllm_ascend_C
-    cfg = Path(__file__).resolve().parents[1] / "demo-dsv41/shape.json"
-    c = SimpleNamespace(**json.loads(cfg.read_text())["text_config"])
     model = Stack(c, args.depth, args.sparse).eval()
-    for n in args.tokens:
-        capture(model, c, n, args.output / f"b{n}", args.context)
+    for n in tokens:
+        capture(model, c, n, args.output if direct else args.output / f"b{n}", args.context)
 
 
 if __name__ == "__main__":
