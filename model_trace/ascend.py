@@ -62,7 +62,27 @@ def measure(model, cfg, args):
     expected = (n, cfg.model_config.hf_text_config.hidden_size)
     if tuple(out.shape) != expected or not torch.isfinite(out).all().item() or not all(kv):
         raise RuntimeError(f"Decode validation failed: shape={out.shape}, KV nonzeros={kv}")
-    return dict(nodes=recorder.nodes(), output_shape=list(out.shape), reference_equal=True,
+    hf = cfg.model_config.hf_text_config
+    for node in recorder.graph_nodes:
+        if node["op"] != "vllm.unified_attention_with_output.default":
+            continue
+        attn = layers[node["layer"]].self_attn.attn
+        meta = metadata[attn.layer_name]
+        lengths = meta.actual_seq_lengths_q
+        node["op_context"] = dict(
+            phase="decode", source="AscendMetadata", q_layout="TND", kv_layout="TND",
+            q_lens=[b-a for a, b in zip([0]+lengths, lengths)], kv_lens=meta.seq_lens_list,
+            num_heads=hf.num_attention_heads, num_kv_heads=hf.num_key_value_heads,
+            head_dim=hf.hidden_size // hf.num_attention_heads, scale=attn.impl.scale,
+            causal=meta.causal, sliding_window=attn.impl.sliding_window,
+            block_size=cfg.cache_config.block_size, block_table=meta.block_tables.cpu().tolist(),
+            slot_mapping=meta.slot_mapping.cpu().tolist(), cache_shape=list(attn.kv_cache.shape),
+            cache_layout="2,blocks,block_size,kv_heads,head_dim", cache_update="implicit")
+    from model_trace.execution import execution_graph
+    graph = execution_graph(recorder.schemas, config=hf, capture_method="torch_dispatch",
+        runs=[dict(tokens=n, context=args.context, rank=0, ep=1, dp=1, global_batch=n,
+                   route={}, nodes=recorder.graph_nodes)])
+    return dict(graph=graph, nodes=recorder.nodes(), output_shape=list(out.shape), reference_equal=True,
                 kv_nonzero=kv, attention=type(layers[0].self_attn.attn.impl).__name__)
 
 
@@ -138,6 +158,9 @@ def main():
         parser.error("Choose an empty output directory")
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     data = run(args)
+    graph = data.pop("graph")
+    graph.update({k: v for k, v in data.items() if k not in ("nodes", "tokens", "context")})
+    (args.output / "execution_graph.json").write_text(json.dumps(graph, indent=2, allow_nan=False))
     (args.output / "dispatch.json").write_text(json.dumps(data, indent=2))
     from model_trace.trace_view import build
     build(args.output)

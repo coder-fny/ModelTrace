@@ -29,6 +29,47 @@ class AscendTests(unittest.TestCase):
         self.assertFalse(layer._forward_hooks)
         json.dumps(nodes)
 
+    def test_native_graph(self):
+        rec = DispatchRecorder(torch.nn.Identity())
+        x, y = torch.randn(4, 4), torch.randn(4, 4)
+        with rec:
+            z = torch.empty_like(x)
+            view = z.t()
+            torch.add(x, y, out=z)
+            view.sin()
+            torch.add(x, x, alpha=3)
+            torch.cat([x, x])
+            x[1:, ::2]
+            x.split(2)
+            torch._foreach_add_([x, y], 1)
+            x.transpose_(0, 1)
+        known = set()
+        ops = {}
+        for node in rec.graph_nodes:
+            self.assertTrue(set(node["deps"]) <= known)
+            known.add(node["id"])
+            if node["kind"] == "call_function":
+                ops[node["op"]] = node
+                self.assertIn(node["call"]["schema_ref"], rec.schemas)
+                self.assertEqual(node["op"], rec.nodes()[node["dispatch_id"]]["op"])
+        writer = ops["aten.add.out"]
+        self.assertEqual(writer["call"]["writes"], [dict(edge=2)])
+        self.assertEqual(writer["output"], writer["inputs"][2]["tensor"])
+        self.assertIn(writer["id"], ops["aten.sin.default"]["deps"])
+        self.assertEqual(ops["aten.add.Tensor"]["call"]["kwargs"], dict(alpha=3))
+        cat = ops["aten.cat.default"]
+        self.assertEqual(cat["inputs"][0], cat["inputs"][1])
+        self.assertEqual(cat["call"]["args"][0]["items"], [dict(edge=0), dict(edge=1)])
+        self.assertEqual(ops["aten.slice.Tensor"]["output"]["storage_offset"], 4)
+        self.assertEqual(ops["aten.split.Tensor"]["call"]["returns"]["kind"], "list")
+        foreach = ops["aten._foreach_add_.Scalar"]["call"]
+        self.assertEqual(foreach["writes"], [dict(edge=0), dict(edge=1)])
+        self.assertIsNone(foreach["returns"])
+        transpose = ops["aten.transpose_.default"]
+        self.assertEqual(transpose["inputs"][0]["tensor"]["stride"], [4, 1])
+        self.assertEqual(transpose["output"]["stride"], [1, 4])
+        json.dumps(rec.graph_nodes, allow_nan=False)
+
     def test_flow(self):
         data = dict(nodes=[dict(id=0, op="npu.example")])
         host = dict(pid=1, tid=8, ts="1798008754705858.704")

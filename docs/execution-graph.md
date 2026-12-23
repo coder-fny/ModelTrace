@@ -1,6 +1,6 @@
 # OP-Model 联调说明
 
-ModelTrace 的 FX 导出使用整数 `graph_version=1`。OP-Model 通过文件生成 v2 用例。旧图没有版本字段，继续按历史格式读取。不要把 Profiler 时间线或设备视图当作执行图输入。
+ModelTrace 的 FX 和 Ascend 原生导出使用整数 `graph_version=1`。OP-Model 通过文件生成 v2 用例。旧图没有版本字段，继续按历史格式读取。不要把 Profiler 时间线或设备视图当作执行图输入。
 
 ## 复现
 
@@ -33,4 +33,4 @@ op-model cases outputs/op-model/execution_graph.json --version 2 -o outputs/op-m
 - 同一张图跨 run 共用 `schema_table`。每次调用的 `call.args`、`kwargs` 仅记录 FX 可见参数。默认值、关键字限制和别名声明见 schema。边编号从当前节点 inputs 的 0 开始，重复出现的输入保留各自的位置。
 - `tensor_id`、`storage_id` 仅在单个 run 有效。stride 和 storage_offset 以元素为单位。非 strided 张量缺失项显式标记。旧 output 数组继续保留，容器类型和叶子路径由 call.returns 提供。
 - 模块路径来自同一次 FX 调用的注解。可识别的 layers.N 记录零基层号。模拟 EP 的 group_rows 按本地专家排列，含空组。Dispatch 和 Combine 的 send、receive 按各自方向计数，包含本地副本。run.context 仍是上下文长度。
-- 目前仅覆盖 FX 图。权重和视图描述来自捕获路径，无法证明设备物理格式。缺失的 Attention 长度、布局、分页信息不做猜测，FakeTensor 不提供真实索引分布。模型代理使用 origin 区分，未将独立 Profiler 事件按序拼入 FX。
+- FX 与原生采集分别使用 `make_fx.fake` 和 `torch_dispatch`，原生复现步骤见[昇腾联调](ascend.md)。权重和视图描述来自捕获路径，无法证明设备物理格式。缺失的 Attention 长度、布局、分页信息不做猜测，FakeTensor 不提供真实索引分布。模型代理使用 origin 区分，未将独立 Profiler 事件按序拼入 FX。

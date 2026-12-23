@@ -19,3 +19,17 @@ python3 -m model_trace.ascend --model demo-qwen2 --tokens 4 --context 128 --outp
 - 使用 vLLM Ascend 算子注册、DecodeOnly 元数据、块表和每层独立 KV。预热后清零缓存，捕获第二次真实 Forward。检查输出有限、形状和逐元素一致性，以及各层缓存有非零写入。此检查针对采集前后行为一致性。
 - TorchDispatchMode 记录外层算子。参数按对象及存储追踪，依赖按直接来源和 Schema 声明的写操作保守推断。自定义算子内部和隐式 KV 依赖可能不会出现在依赖列表。记录器持有中间张量，增加显存用量。
 - 原始设备任务按 async_npu 流标记与主机调用关联。主机调用耗时包含记录开销，异步设备任务可以延后启动。单次记录不适合作为稳态性能基准。CPU FakeTensor 入口及其静态时间线保持独立。
+
+## OP-Model 执行图 v1
+
+同一次原生 Forward 导出 `execution_graph.json`。将该目录复制到安装 OP-Model 的环境后执行以下命令。检查脚本只读取文件，使用 Python 标准库。
+
+```sh
+op-model cases outputs/a2/execution_graph.json --version 2 -o outputs/a2/cases.json
+python3 -m examples.check_ascend_cases outputs/a2
+```
+
+- `capture_method=torch_dispatch`，节点来源为 `ascend_dispatch`。输入在调用前保存，返回视图在调用后保存。节点的 `dispatch_id` 对应同次 `dispatch.json` 的标记编号。图中外层调用与设备任务可能一对多，也可能没有设备任务。
+- 权重和外部输入有独立节点。张量身份、底层存储、步幅、偏移、参数树、显式写入与返回树沿用[图 v1 约定](execution-graph.md)。同一存储的后续读取依赖最近的声明写入。没有导出张量内容。
+- Qwen2 的 Attention 按层读取实际 Decode 元数据和后端配置。Q/K/V 布局描述外层输入，缓存单独记录形状、分页表和槽位。vLLM 的 LayerName 保存为原始层名字符串。输出通过第 4 个输入写入，返回 null。隐式 KV 更新标在上下文中，未伪造参数边。
+- 联调检查逐条核对 OP-Model 引用、Attention 长度、层名、写入目标、后续依赖及设备任务。用例状态 needs_adapter 表示下游还需要独立执行适配器，structural 表示视图等结构操作。导出完整度与独立性能实测是不同的验收项。

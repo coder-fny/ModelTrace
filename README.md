@@ -14,7 +14,7 @@
 python3 -m model_trace.ascend --tokens 4 --context 128 --output outputs/a2
 ```
 
-打开 `outputs/a2/trace_view.html` 查看等宽排列的 NPU 任务，单次采集即可推导 Batch 1–64 的逻辑 Shape。下文的快速开始适用于 CPU 静态分析。
+打开 `outputs/a2/trace_view.html` 查看等宽排列的 NPU 任务，单次采集即可推导 Batch 1–64 的逻辑 Shape。同目录的 `execution_graph.json` 可直接输入 OP-Model v2。下文的快速开始适用于 CPU 静态分析。
 
 ## 快速开始
 

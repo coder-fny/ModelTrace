@@ -38,8 +38,12 @@ def unknown(missing, path, reason="not_captured"):
 
 
 def encode(value, path, missing, edge=None):
-    if isinstance(value, torch.fx.Node) and edge is not None:
+    if isinstance(value, (torch.fx.Node, torch.Tensor)) and edge is not None:
         return edge(value, path)
+    # vLLM wraps the captured layer name in a torch opaque PyObject.
+    if (type(value).__module__ == "vllm.utils.torch_utils" and
+            type(value).__name__ == "LayerName" and isinstance(value.value, str)):
+        return value.value
     if isinstance(value, (tuple, list)):
         return dict(kind="tuple" if isinstance(value, tuple) else "list",
                     items=[encode(v, f"{path}[{i}]", missing, edge) for i, v in enumerate(value)])
@@ -199,7 +203,7 @@ def record_call(node, row, schemas, value):
             row["layer"] = int(layer[1])
 
 
-def execution_graph(schemas, *, runs, config=None, phase="decode", **info):
+def execution_graph(schemas, *, runs, config=None, phase="decode", capture_method="make_fx.fake", **info):
     summary = {k: getattr(config, k) for k in (
         "hidden_size", "num_attention_heads", "num_key_value_heads", "head_dim",
         "num_hidden_layers", "num_experts", "n_routed_experts", "num_experts_per_tok")
@@ -233,9 +237,9 @@ def execution_graph(schemas, *, runs, config=None, phase="decode", **info):
                 if weight and weight.get("shape"):
                     node["op_context"] = dict(index_range=[0, weight["shape"][0]],
                                               upper_exclusive=True, source="weight_shape")
-            elif "attention" in op and node["kind"] == "call_function":
+            elif "attention" in op and node["kind"] == "call_function" and "op_context" not in node:
                 node["op_context"] = dict(phase=phase, source="configuration")
                 for key in ("q_lens", "kv_lens", "q_layout", "kv_layout", "block_size", "block_table"):
                     unknown(node["missing"], "op_context."+key)
-    return dict(graph_version=1, schema_table=schemas, capture_method="make_fx.fake",
+    return dict(graph_version=1, schema_table=schemas, capture_method=capture_method,
                 phase=phase, model_config=summary, runs=runs, **info)
