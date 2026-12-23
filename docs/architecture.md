@@ -1,0 +1,41 @@
+# 架构与实现
+
+```mermaid
+flowchart TD
+  A[本地 config.json] --> B[auto_trace.discover]
+  B --> C[trace.run]
+  C --> D[vLLM 模型解析与 FakeTensor 初始化]
+  D --> E[capture_forward]
+  E --> F[report.analyze]
+  E -. 缺少 Fake 实现 .-> G[adaptation.Adaptation]
+  G -. 验证通过后重试 .-> E
+  D --> H[profile_forward]
+  H --> I[timeline.static_trace]
+  I --> J[trace.json]
+  F --> K[auto_trace.export]
+  K --> L[执行图、覆盖率、生命周期]
+  B -. DeepSeek 限定回退 .-> M[dsv41.simulate]
+  M --> K
+  M --> J
+```
+
+## 从配置到执行图
+
+1. [auto_trace.py](../model_trace/auto_trace.py) 读取模型声明。[trace.py](../model_trace/trace.py) 用 EngineArgs 和 get_model_architecture 解析实际类。注册表可能返回 Transformers 通用类，检查 coverage.json 的 resolved。
+2. 单进程 Gloo 初始化真实 world size 1，TP 和 PP 都为 1。对每组 tokens 和 EP，在 FakeTensorMode 中构建模型。每条序列只解码一个新 token，position 设为 context。没有真实 Attention Metadata、KV 分配、调度、采样或 logits。
+3. 外部 vllm_trace.adapter.capture_forward 返回 FX 节点。根据输入、输出、权重、依赖和来源标记计算静态指标。另一次独立 Forward 用 Profiler 捕获作用域和算子。两种结果粒度不同，不能按序号配对。
+4. [timeline.py](../model_trace/timeline.py) 过滤辅助操作和嵌套调用。每条轨道从零开始，静态作用域宽度表示其中保留的算子数量。
+
+## EP 与估算
+
+[routing.py](../model_trace/routing.py) 以全局 token 顺序循环分配 top-k 个专家，专家按编号对 EP 取模放置。EP 等于逻辑 DP，全局 batch 为每 rank tokens 乘 EP。每次只追踪一个 rank。若同一命令中包含任一 EP 大于 1 的场景，整个扫描都会走虚拟专家分支。
+
+单卡未量化 MoE 保留模型路由，用形状规则替代部分专家计算。Qwen3 MoE 虚拟 EP 保留门控投影，以 dispatch、两次 grouped_mm、SwiGLU 和 combine 模拟专家路径。模拟路由与真实得分无关。
+
+[report.py](../model_trace/report.py) 只对 aten.mm 和模拟 grouped_mm 累加 2MNK。常规 KV 逻辑字节数为 2 × 层数 × tokens × (context + 1) × KV 头数 × 头维度 × 元素字节数。远程发送量计入 dispatch 和 combine，排除本地副本。该估算不含通信协议开销。last_direct_use 只记录最后直接引用，视图可能共享存储。
+
+## 特定模型和自动适配
+
+[fake_runtime.py](../model_trace/fake_runtime.py) 在 DeepSeek 初始化阶段提供 dtype 转换、Stream/Event 占位及 FP8 形状规则。仅当已解析 DeepseekV41ForCausalLM 且在 model_init 或 ep_adapter 阶段失败，非严格模式才会尝试 [dsv41.py](../model_trace/dsv41.py) 的文本代理。该代理复用模型和 Decoder 控制流，简化 Attention、mHC、MoE，省略 Engram、量化、视觉和 MTP。代理路径没有通用 report.analyze 的估算字段。
+
+[adaptation.py](../model_trace/adaptation.py) 只接受可检查源码、直接返回白名单 torch 操作的简单 Python custom_op。用四组真实小型 CPU 输入验证元数据，包含空维度和非连续布局。通过后临时注册 Fake 实现并重新抓图。元数据验证无法保证数值正确或有状态模型可重放。

@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "model-trace"
+version = "0.1.0"
+description = "Offline vLLM decode graph and static timeline analysis"
+requires-python = ">=3.10"
+readme = "README.md"
+
+[project.scripts]
+model-trace = "model_trace.auto_trace:main"
+
+[tool.setuptools]
+packages = ["model_trace"]
+
+[project.optional-dependencies]
+test = ["torch>=2.14", "numpy"]
