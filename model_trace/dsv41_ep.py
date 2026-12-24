@@ -3,6 +3,8 @@ import argparse
 import json
 from pathlib import Path
 
+from model_trace.bundled import DSV41_SHAPE
+
 from model_trace.routing import routing
 
 EPS = (8, 16, 32, 64)
@@ -90,7 +92,7 @@ def validate_graph(run):
 def replay(directory):
     from model_trace.dsv41 import simulate as capture
 
-    config = Path(__file__).resolve().parents[1] / "demo-dsv41/shape.json"
+    config = DSV41_SHAPE
     graph = capture(config, [(4, 64)], directory / "sim_trace.json", "static", graph=True)
     print("Matched proxy ops:", validate_graph(graph["runs"][0]))
     (directory / "sim_graph.json").write_text(json.dumps(graph))
@@ -115,12 +117,16 @@ def build(directory, checks=None):
     (directory / "TraceView.html").write_text(page.replace("__DATA__", json.dumps(payload)), encoding="utf8")
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="model-trace demo", description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--checks", type=Path)
     parser.add_argument("--replay", action="store_true", help="Also run the vLLM text proxy in a compatible image")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     build(args.output, args.checks)
     if args.replay:
         replay(args.output)
+
+
+if __name__ == "__main__":
+    main()

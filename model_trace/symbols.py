@@ -45,6 +45,7 @@ def _transfer(op, args, before, axis, after, batch):
 
 def propagate(nodes, batch, topk, seeds=(), *, tensor_axes=None, launches=(), sp=1, dp=1, query_len=1):
     from model_trace.device_shapes import runner_shapes
+    requests = batch
     batch *= query_len
     symbols = {} if tensor_axes is None else tensor_axes
     symbols.update({tid: (seeds[tid] if isinstance(seeds, dict) else 0, "B") for tid in seeds})
@@ -109,7 +110,8 @@ def propagate(nodes, batch, topk, seeds=(), *, tensor_axes=None, launches=(), sp
         outputs = [t for t in (outputs if isinstance(outputs, list) else [outputs])
                    if isinstance(t, dict) and "shape" in t]
         for index, (t, dims) in enumerate(zip(outputs, rule["outputs"])):
-            if fixed_cast or (op == "npu_moe_init_routing_v2" and index == 2):
+            if (fixed_cast or (op == "npu_moe_init_routing_v2" and index == 2)
+                    or (op == "npu_moe_distribute_dispatch_v2" and index >= 3)):
                 dims[:] = t["shape"]
                 if t.get("tensor_id"):
                     fixed.add(t["tensor_id"])
@@ -176,6 +178,20 @@ def propagate(nodes, batch, topk, seeds=(), *, tensor_axes=None, launches=(), sp
         for rule in rules.values():
             for shape in rule["inputs"] + rule["outputs"]:
                 shape[:] = [scale(label) for label in shape]
+        # Sparse attention flattens Q but still takes one block table row
+        # per request and B+1 offsets. Use argument roles, not dimension matches.
+        for node in nodes:
+            if not node["op"].endswith((".npu_sparse_flash_mla.default",
+                                         ".npu_quant_lightning_indexer_v3.default")):
+                continue
+            for name, value in node.get("kwargs", {}).items():
+                if not isinstance(value, dict) or "edge" not in value:
+                    continue
+                dims = rules[node["id"]]["inputs"][value["edge"]]
+                if name.startswith("cu_seqlens_") and dims == [requests + 1]:
+                    dims[0] = "B+1"
+                elif (name.endswith("block_table") or name.startswith(("seqused_", "cmp_residual_"))) and dims and dims[0] == requests:
+                    dims[0] = "B"
         for key, (axis, label) in symbols.items():
             symbols[key] = axis, scale(label)
     return rules

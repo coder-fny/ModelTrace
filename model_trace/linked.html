@@ -1,0 +1,165 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ModelTrace · 联动视图</title>
+<style>
+*{box-sizing:border-box}body{background:#0c1420;color:#ecf3fa;font:14px system-ui;margin:0;padding:20px}
+header,nav,.line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:21px;margin:0}b{color:#66e4d8}
+nav{margin:16px 0}button,select,input{font:inherit;color:inherit;border:1px solid #384d67;background:#1a2a40;padding:6px 10px;border-radius:5px;cursor:pointer}
+button:hover{outline:1px solid white}input{width:130px;cursor:text}input[type=range]{cursor:pointer;accent-color:#53d4c0}
+#plot{position:relative;overflow:auto;border:1px solid #2a4159;border-radius:9px;background:#111f30}
+.track{position:relative;height:43px;border-top:1px solid #283b50}
+.label,.section{position:sticky;left:0;display:flex;align-items:center;padding-left:13px;z-index:2}
+.label{height:100%;width:118px;background:#18283c;color:#bed0e2;font-size:13px}
+.section{background:#24384e;height:35px;width:var(--screen);font-weight:650;gap:15px}
+.cell{position:absolute;top:3px;height:36px;padding:2px 6px;text-align:left;font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border:0;background:#315379}
+.cell small{display:block;opacity:.86;font:11px monospace}.cell:hover{z-index:1}
+.cell.dim{opacity:.33}.cell.hit,button.hit{background:#ffca69!important;color:#172331}
+.cell.up,button.up{background:#55dbd2!important;color:#0a2530}.cell.down,button.down{background:#c2a5ff!important;color:#211a32}
+#detail{margin-top:14px;padding:14px 18px;border:1px solid #2c4259;background:#142236;border-radius:8px;line-height:1.9}
+.line{margin:5px 0}.line button{padding:2px 9px;font-size:13px}.hint,summary{color:#9db3c9;font-size:13px}summary{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<header><h1><b>ModelTrace</b>　执行流与数据依赖</h1><div> <span style="color:#55dbd2">● 直接上游</span>　<span style="color:#ffca69">● 当前调用</span>　<span style="color:#c2a5ff">● 直接下游</span></div></header>
+<nav><select id="phase" aria-label="阶段"></select><select id="layer" aria-label="层"></select>
+<input id="search" placeholder="op1874 或 k1010"><button id="find">定位</button>
+<span>格宽</span><input type="range" min="20" max="220" value="76" id="zoom"><button id="fit">整层</button><button id="clear">清除选择</button>
+<span class="hint" id="notice"></span></nav>
+<div id="plot"></div><div id="detail"></div>
+<script>
+const scenes=__SCENES__, $=id=>document.getElementById(id),plot=$('plot'),detail=$('detail');
+let scene, layers, lo, hi, cells=[], chosen=[], scale, width, rows;
+const node=(parent,tag,cls,text)=>{const el=document.createElement(tag);el.className=cls;el.textContent=text;parent.append(el);return el};
+function init(){
+ scene=scenes[+$('phase').value];layers=scene.rows.filter(r=>r[0]===1&&r[1]===2);
+ $('layer').replaceChildren(...layers.map((r,i)=>new Option(r[4],i)));
+ $('layer').value=Math.max(0,layers.findIndex(r=>r[4].startsWith('Layer ')));load()
+}
+function load(){
+ const layer=layers[+$('layer').value];lo=layer[2];hi=lo+layer[3];
+ rows=scene.rows.filter(r=>r[1]>2&&r[2]<hi&&r[2]+r[3]>lo);
+ chosen=[];plot.scrollLeft=0;draw()
+}
+function draw(fit=false,forcedWidth=0){
+ plot.replaceChildren();cells=[];plot.style.setProperty('--screen',plot.clientWidth+'px');
+ const slots=rows.filter(r=>r[0]===1&&r[1]===5).length||1;
+ width=forcedWidth||Math.max(plot.clientWidth-120,fit?0:slots*+$('zoom').value);scale=width/(hi-lo);
+ for(const pid of [1,2]){
+  const list=rows.filter(r=>r[0]===pid);
+  const title=node(plot,'div','section',pid===1?'01　实际执行流':'02　理想数据流');
+  node(title,'span','hint',layers[+$('layer').value][4]+(list.length?'':' · 本区间没有逐层理想视图'));
+  for(const tid of [...new Set(list.map(r=>r[1]))].sort((a,b)=>a-b)){
+   const track=node(plot,'div','track','');track.style.width=(width+118)+'px';
+   node(track,'span','label',pid===2?'Operators '+(tid-2):tid===3?'Modules':tid===4?'Operators':'Kernel '+(tid-4));
+   const entries=list.filter(r=>r[1]===tid);
+   const count=Math.max(1,...entries.map(r=>r[5].length));
+   track.style.height=(42*count+1+(pid===2||tid>=5?38:0))+'px';
+   for(const r of entries){
+    const [,,start,dur,raw,group,kernel,stream]=r,x=(Math.max(lo,start)-lo)*scale;
+    const w=(Math.min(hi,start+dur)-Math.max(lo,start))*scale;
+    for(let slot=0;slot<Math.max(1,group.length);slot++){
+    const keys=group.slice(slot,slot+1);
+    const name=group.length>1?scene.ops[keys[0]].operator:raw;
+    const label=name.replace(/^aclnn/,'').replace(/\.default/g,'').replace(/^(aten|npu|_C_ascend)\./,'');
+    const btn=node(track,'button','cell',label);
+    btn.style.top=(3+slot*42)+'px';
+    if(group.length<=1&&count>1)btn.style.height=(42*count-6)+'px';
+    btn.style.left=(119+x)+'px';btn.style.width=Math.max(1,w-3)+'px';
+    btn.style.background=pid===2?'#365873':tid===3?'#205356':tid===4?'#524b78':'#335e87';
+    btn.title=[name,keys.join(' · '),kernel].filter(Boolean).join('  ');
+    if(keys.length){
+     btn.dataset.keys=keys.join(' ');btn.dataset.pid=pid;btn.dataset.tid=tid;
+     node(btn,'small','',kernel?kernel+' · S'+stream:keys.join(' ∥ '));
+     btn.onclick=()=>{chosen=keys;highlight(true)};
+     cells.push({btn,keys,x,w,pid,row:r})
+    }else btn.disabled=true
+    }
+   }
+  }
+ }
+ highlight(chosen.length>0 && !forcedWidth)
+}
+function arrows(active){
+ plot.querySelector('svg')?.remove();
+ if(!active.size)return;
+ const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+ svg.style.cssText='position:absolute;top:0;left:0;pointer-events:none;z-index:1';
+ svg.setAttribute('width',width+118);svg.setAttribute('height',plot.scrollHeight);
+ plot.append(svg);
+ const byRow=new Map(cells.map(c=>[c.row,c]));
+ const point=(cell,src,below)=>[cell.btn.offsetLeft+cell.btn.offsetWidth*(src ? .73 : .27),
+  cell.btn.parentElement.offsetTop+cell.btn.offsetTop+(below?cell.btn.offsetHeight:0)];
+ for(const [i,j] of scene.links){
+  const a=byRow.get(scene.rows[i]),b=byRow.get(scene.rows[j]);
+  if(!a||!b||a.pid!==b.pid)continue;
+  const out=active.has(a.keys[0]);if(!out&&!active.has(b.keys[0]))continue;
+  const dy=b.btn.parentElement.offsetTop-a.btn.parentElement.offsetTop;
+  const [x,y]=point(a,true,dy>=0),[u,v]=point(b,false,dy<=0);
+  const sign=dy>0?-1:1,bend=dy?Math.abs(dy)*.35:Math.min(43,24+Math.abs(u-x)*.05);
+  const path=document.createElementNS(ns,'path'),color=out?'#c2a5ff':'#55dbd2';
+  path.dataset.pid=a.pid;
+  path.setAttribute('d',`M${x},${y} C${x},${y+(dy>=0?bend:-bend)} ${u},${v+sign*bend} ${u},${v} m-4,${sign*7} l4,${-sign*7} 4,${sign*7}`);
+  path.setAttribute('stroke',color);path.setAttribute('stroke-width','2');path.setAttribute('fill','none');
+  svg.append(path)
+ }
+}
+function highlight(scroll){
+ const up=new Set(),down=new Set(),active=new Set(chosen),targets=[];
+ for(const k of chosen){
+  const op=scene.ops[k];if(!op)continue;
+  for(const p of op.producers||[])if(!active.has(p))up.add(p);
+  for(const p of op.consumers||[])if(!active.has(p))down.add(p)
+ }
+ for(const cell of cells){
+  const has=set=>cell.keys.some(k=>set.has(k));
+  const role=has(active)?'hit':has(up)?'up':has(down)?'down':chosen.length?'dim':'';
+  cell.btn.className='cell '+role;
+  if(role==='hit'||(cell.pid===2&&['up','down'].includes(role)))targets.push(cell)
+ }
+ arrows(active);detail.replaceChildren();$('notice').textContent='';
+ if(!chosen.length){detail.textContent='点击实际 Operators 或 Kernel，同步查看理想数据流。并发算子分别点击，详情中的编号可跳转。横轴仅按层对齐。';return}
+ if(scroll&&targets.length){
+  const left=Math.min(...targets.map(t=>t.x)),right=Math.max(...targets.map(t=>t.x+t.w));
+  const available=plot.clientWidth-120;
+
+  const same=targets.filter(t=>t.btn.classList.contains('hit'));
+  const l=Math.min(...same.map(t=>t.x)),r=Math.max(...same.map(t=>t.x+t.w));
+  if(r-l>available){
+   draw(false,Math.max(available,width*available*.89/(r-l)));
+
+   const selected=cells.filter(t=>t.btn.classList.contains('hit'));
+   plot.scrollLeft=(Math.min(...selected.map(t=>t.x))+Math.max(...selected.map(t=>t.x+t.w))-available)/2;
+   return
+  }
+  if(right-left>available)plot.scrollLeft=(l+r-available)/2;
+  else if(left<plot.scrollLeft||right>plot.scrollLeft+available)plot.scrollLeft=(left+right-available)/2
+ }
+ for(const [label,ids,cls] of [['当前',active,'hit'],['上游',up,'up'],['下游',down,'down']]){
+  const line=node(detail,'div','line',label+' '+ids.size);
+  for(const id of ids){
+   const a=scene.ops[id],b=node(line,'button',cls,id+'  '+(a?.operator||'').replace(/\.default$/,'')+(a?.layer!==layers[+$('layer').value][4]?' · '+a?.layer:''));
+   b.onclick=()=>jump(id)
+  }
+ }
+ for(const k of chosen){
+  const a=scene.ops[k];if(!a)continue;
+  const fmt=v=>Array.isArray(v)?JSON.stringify(v):v||'—';
+  const actual=scene.rows.filter(r=>r[0]===1&&r[6]&&r[5].includes(k));
+  node(detail,'div','hint','实际执行　'+actual.map(r=>'Kernel '+(r[1]-4)+' · '+r[6]+' · S'+r[7]+' · '+r[4]).join('　'));
+  node(detail,'div','',k+'　'+a.operator+'　'+a.module+'　输入 '+fmt(a.inputs)+'　输出 '+fmt(a.outputs));
+  if(!a.ideal)node(detail,'div','hint','此调用在编号层之外，仅显示实际执行位置。');
+  const fold=node(detail,'details','','');node(fold,'summary','','实际 Shape、Kernel 和 Python 调用栈');
+  node(fold,'pre','',[fmt(a.inputs_actual)+' → '+fmt(a.outputs_actual),...(a.kernels||[]),a.python_stack].join('\n'))
+ }
+}
+function jump(id){
+ const r=scene.rows.find(r=>r[0]===1&&(r[6]===id||r[5].includes(id)));
+ if(!r){$('notice').textContent='当前阶段未找到 '+id;return}
+ const i=layers.findIndex(l=>r[2]>=l[2]&&r[2]<l[2]+l[3]);
+ if(i>=0&&i!==+$('layer').value){$('layer').value=i;load()}
+ chosen=r[6]===id?r[5]:[id];highlight(true)
+}
+$('phase').replaceChildren(...scenes.map((s,i)=>new Option(s.phase,i)));
+$('phase').onchange=init;$('layer').onchange=load;$('zoom').oninput=()=>draw();
+$('fit').onclick=()=>draw(true);$('clear').onclick=()=>{chosen=[];highlight(false)};
+$('find').onclick=()=>jump($('search').value.trim());$('search').onkeydown=e=>{if(e.key==='Enter')$('find').click()};
+window.onresize=()=>draw();init();
+if(location.hash)window.addEventListener('load',()=>jump(decodeURIComponent(location.hash.slice(1))));
+</script></html>

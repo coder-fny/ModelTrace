@@ -39,8 +39,12 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(a["tid"], b["tid"])
         self.assertEqual(a["name"], "GMM")
         self.assertNotEqual(a["args"]["stream"], b["args"]["stream"])
-        self.assertEqual(a["args"]["inputs"], "[8*bs, 256] [4, 256, 128] [4]")
-        self.assertEqual(a["args"]["outputs_actual"], "[32, 128]")
+        op, = [e for e in profile([case])["traceEvents"] if e.get("cat") == "Operator"]
+        self.assertEqual((op["ts"], op["dur"], op["args"]["kernels"]), (0, 2, ["GMM", "GMM"]))
+        self.assertNotIn("inputs", a["args"])
+        self.assertEqual(a["args"]["shape_source"], "unavailable")
+        self.assertEqual(op["args"]["inputs"], "[8*bs, 256] [4, 256, 128] [4]")
+        self.assertEqual(op["args"]["outputs_actual"], "[32, 128]")
 
         case["tasks"] = [dict(a_task, layer=f"Layer {i}") for i, a_task in
                          zip((0, 0, 1, 0), case["tasks"] * 2)]

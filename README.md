@@ -1,81 +1,108 @@
 # ModelTrace
 
-在 CPU 上分析 vLLM 模型主干的一次静态 Decode Forward。使用 FakeTensor 推导张量形状，通过 FX 记录数据依赖，用 Profiler 生成 Perfetto 时间线。模型追踪无需下载权重。
+ModelTrace 用于分析大模型推理的算子调用、张量 Shape 和数据依赖。输入一条 `vllm serve` 启动命令和一次 Prefill 或 Decode 场景，在单张 Ascend NPU 上执行目标 Rank，生成可在 Chrome 或 MindStudio 中查看的 Trace View。
 
-**适用范围**　可查看当前输入路径的算子、张量、部分矩阵计算量和模拟 EP 通信量。静态时间线上每个算子固定占 1 μs。请勿据此推断设备延迟、峰值显存或扩卡收益。
+[快速开始](#快速开始) · [原生采集](#原生采集) · [架构](docs/architecture.md) · [设备验收](docs/acceptance.md) · [单算子回放](docs/control-replay.md) · [贡献指南](CONTRIBUTING.md)
 
-[OP-Model 执行图 v1](docs/execution-graph.md) · [DSV4.1 Flash EP 模拟与 Trace View](docs/dsv41-ep.md) · [架构与实现](docs/architecture.md) · [运行指南](docs/usage.md) · [Qwen EP 样例](tests/fixtures/runs/qwen-ep/) · [贡献指南](CONTRIBUTING.md)
-
-## 昇腾 A2 实机捕获
-
-[统一入口与并行配置](docs/ascend.md) 调用 vLLM Ascend NPUModelRunner，由原生 KV Cache 和 MetadataBuilder 分别准备文本 Prefill 和 Decode。默认输出可由 chrome://tracing 加载的三行设备时间轴。算子等宽，Shape 在 Details 中。原生入口保留模型的量化配置并使用 dummy 权重。TP2、DCP2 示例使用 Ascend 原生 MLA 和 LSE 合并，只在单卡模拟通信。并行 JSON 的 enable_force_eplb 控制 Ascend 强制轮转路由，仅用于分析。
-
-```bash
-python3 -m model_trace.native --model demo-qwen2 --parallel examples/single.json --output trace_view.json
-
-python3 -m model_trace.native --model demo-dsv2-lite --parallel examples/dcp2.json --phase prefill --batch-size 4 --prompt-len 32 --output prefill.json
-python3 -m model_trace.native --model demo-dsv2-lite --parallel examples/dcp2.json --phase decode \
-    --tokens 4 --context 1024 --output dcp.json --artifacts outputs/dcp
-op-model cases outputs/dcp/execution_graph.json --version 2 -o outputs/dcp/cases.json
-python3 -m examples.check_runner outputs/dcp
+```mermaid
+flowchart LR
+    A["vLLM 启动配置 + 输入场景"] --> B["NPUModelRunner<br/>KV Cache · MetadataBuilder"]
+    B --> C["基线 Profiling"]
+    B --> D["带插桩的原生 Forward"]
+    C --> E["profiling.json"]
+    D --> F["trace_view.json"]
+    D --> G["execution_graph.json"]
+    C --> H["逐流验收"]
+    D --> H
+    G --> I["OP-Model 可选回放"]
 ```
 
-[原生 Forward 与交互式 Trace View](docs/ascend.md) 支持在装有 vLLM Ascend 的 A2 环境中执行两层 Qwen2 Decode，采集主机调用和设备任务。此入口实际使用 NPU。
-
-```bash
-python3 -m model_trace.ascend --tokens 4 --context 128 --output outputs/a2
-```
-
-打开 `outputs/a2/trace_view.html` 查看等宽排列的 NPU 任务，单次采集即可推导 Batch 1–64 的逻辑 Shape。同目录的 `execution_graph.json` 可直接输入 OP-Model v2。下文的快速开始适用于 CPU 静态分析。
+**如何解读结果**　Trace View 的实际执行流展示本次插桩采集的 Kernel 顺序与重叠，理想数据流按 Operator 张量依赖排列。两者都使用压缩坐标。查看设备耗时请使用原始 Profiling。单卡模拟采用占位权重，跨卡数据交换在本地模拟，无法据此验证多卡通信耗时或模型数值精度。
 
 ## 快速开始
 
-使用 Python 3.12，在仓库根目录执行。离线分析测试仅依赖标准库。
+在仓库根目录使用 Python 3.10 或更高版本。推荐 Python 3.12。
 
 ```bash
-python3 -m unittest tests.test_analysis tests.test_auto tests.test_forward -v
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+model-trace demo --output outputs/demo
 ```
 
-安装命令行工具并运行包含 PyTorch 算子适配的测试。
+在浏览器中打开 `outputs/demo/TraceView.html`，切换 Batch、EP 和 Rank，查看路由与 Shape。这个离线示例使用 DSV4.1 Flash 的形状代理，无需下载模型权重、安装 PyTorch 或连接设备。详见[代理范围](docs/dsv41-ep.md)。
+
+
+| 目标 | 入口 | 额外环境 |
+| --- | --- | --- |
+| 查看离线形状示例 | `model-trace demo` | 无 |
+| 捕获小型 PyTorch 模型 | `python -m examples.capture` | PyTorch、NumPy |
+| 静态分析本地 Decode 路径 | `model-trace --model …` | 兼容的 CPU vLLM |
+| 采集单次原生 Forward | `python -m model_trace.native` | Ascend 推理环境 |
+| 分别采集基线和语义图并验收 | `model-trace run` | Ascend 推理环境 |
+| 生成用例并检查独立回放 | `model-trace run --replay` | 另需 OP-Model |
+
+## 原生采集
+
+请在已配套安装 CANN、PyTorch、torch-npu、vLLM、vLLM Ascend 和所需模型插件的环境中运行。安装本项目不会替换这些组件。示例路径相对于仓库根目录，每次使用新的输出目录。只使用可信的模型目录和插件。
+
+### 单次 Decode
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
+python -m model_trace.native --model demo-qwen2 --parallel examples/single.json \
+  --phase decode --batch-size 4 --context 128 \
+  --artifacts outputs/qwen2 --output outputs/qwen2/trace_view.json
+```
+
+也可传入 `--serve-file` 或 `--serve-command` 代替模型和并行 JSON。启动命令交给 vLLM 解析，不执行 shell 或启动服务。查看[并行配置与设备示例](docs/ascend.md)。
+
+### A5 单卡 Prefill 与一致性验收
+
+[示例启动命令](examples/dsv41-a5-pod.serve) 使用逻辑 EP8、POD W4A4 和 DeepGEMM。需要支持这些扩展的 A5 镜像。部分模型路径需要 tokenizer，可先运行 `bash demo-dsv41/fetch-tokenizer.sh` 下载并校验文件。
+
+```bash
+model-trace run --serve-file examples/dsv41-a5-pod.serve \
+  --device 0 --rank 0 --phase prefill --batch-size 1 --prompt-len 4096 \
+  --load-format dummy --require-pod --verify --output outputs/a5-prefill
+```
+
+这里的 `--batch-size 1` 表示一条请求，`--prompt-len 4096` 表示该请求的输入长度。Prefill 默认复用同一 ModelRunner，先发现底层入口，随后采集基线，发现可捕获入口时再执行带标记的 Forward。每轮使用独立请求和 Profiler。`--separate-runners` 可选择分进程初始化。Decode 使用分进程采集。
+
+| 输出文件 | 用途 |
+| --- | --- |
+| `profiling.json` | 关闭 ModelTrace 插桩的原始 Ascend Profiling，仍保留单卡通信模拟 |
+| `trace_view.json` | 按层、模块、Operator、Kernel 浏览实际执行流与理想数据流。点击查看 Shape、调用栈及依赖，搜索 `[sim]` 定位模拟通信 |
+| `execution_graph.json` | PyTorch 调用参数、张量和读写依赖，供下游生成单算子用例 |
+| `device_graph.json` | 设备任务、物理流、并发关系和 Operator 归属 |
+| `acceptance.json` | 阶段耗时、调度长度、Kernel 覆盖率和逐流差异 |
+
+`--verify` 对比设备 Kernel 名称、类型、顺序及可见的输入输出 Shape。部分设备任务不提供 Shape。关注未关联任务和缺失字段，详见[验收说明](docs/acceptance.md)。归档请保留完整目录及子目录。
+
+### 可选的 OP-Model 联调
+
+OP-Model 是独立项目。采集时追加 `--replay`，可通过 `--op-model-root ../op-model` 指定源码。该模式使用合成输入检查调用和输出规格，缺少必要控制值时报告 `needs_control`。已有执行图也可单独转换。
+
+```bash
+op-model cases outputs/a5-prefill/execution_graph.json --version 2 \
+  -o outputs/a5-prefill/cases.json
+```
+
+[执行图格式](docs/execution-graph.md) · [控制张量与回放](docs/control-replay.md) · [示例与实验脚本](examples/README.md)
+
+## CPU 开发与测试
+
+```bash
 python -m pip install -e '.[test]'
-model-trace --help
+python -m examples.capture
 python -m unittest discover -s tests -v
 ```
 
-## 仅用 PyTorch 捕获算子图
+示例通过 FakeTensor 和 FX 捕获一个带残差连接的 PyTorch 模型，输出 `outputs/tiny/graph.html` 与 `outputs/tiny/execution_graph.json`。测试使用小模型和[固定样例](tests/fixtures/runs/)，无需 NPU。
 
-安装上面的测试依赖后，在仓库根目录运行 `python -m examples.capture`。示例使用嵌入层、两层线性投影和残差连接，输出 `outputs/tiny/execution_graph.json` 和 `outputs/tiny/graph.html`。重复运行会覆盖这两个文件。
-
-可以直接调用 [capture_forward](model_trace/capture.py)。传入接受两个位置参数的模型和张量，返回可序列化的 FX 节点列表。
-
-```python
-from model_trace.capture import capture_forward
-
-nodes = capture_forward(model, ids, pos)
-```
-
-## 生成 vLLM 模型报告
-
-需要另行准备 CPU 版 vLLM。普通抓图已内置，DeepSeek V4.1 的 FP8 初始化仍需外部 ShapeKernel。详见[环境与依赖](docs/usage.md#环境与依赖)。
+在已配置 CPU vLLM 的环境中还可以执行静态分析。部分 DSV4.1 FP8 路径依赖额外的 ShapeKernel。使用 `--strict` 禁止自动回退到形状代理，并检查 `coverage.json` 中的实际覆盖范围。
 
 ```bash
-export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1
-model-trace --model demo-qwen2 --output outputs/qwen2
-model-trace --model demo --ep 8 64 --tokens 4 64 --output outputs/qwen-ep
+HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1 model-trace --model demo-qwen2 --output outputs/cpu
 ```
 
-每次使用新的或空的输出目录。先读 `coverage.json` 检查模型解析和模拟范围，再查看 `execution_graph.json`。用 Perfetto 打开 `trace.json` 查看调用层次。
-
-| 目录 | 内容 |
-| --- | --- |
-| [model_trace](model_trace/) | 模型执行、算子适配、路由与报告 |
-| [demo](demo/) 和 [demo-qwen2](demo-qwen2/) | 两层 Qwen3 MoE 和 Qwen2 示例配置 |
-| [tests](tests/) | 回归测试和固定输入 |
-| [docs](docs/) | 架构、依赖、命令和输出说明 |
-| [.github/workflows](.github/workflows/) | Python 3.12 离线测试 |
-
-保留根目录的 `auto_trace.py`、`trace.py`、`dsv41.py` 脚本入口。生成的报告、历史运行目录和本地环境由 Git 忽略。
+更多说明见 [CPU 运行指南](docs/usage.md) 和 [架构与实现](docs/architecture.md)。根目录保留历史脚本入口，项目运行代码位于 [model_trace/](model_trace/)。

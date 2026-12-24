@@ -1,1 +1,1 @@
-"""Offline analysis of vLLM decode forwards."""
+"""Capture and explore PyTorch and vLLM inference on CPU and Ascend."""

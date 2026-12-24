@@ -15,6 +15,30 @@ FIXTURES = Path(__file__).parent / "fixtures/runs"
 
 
 class ExecutionTests(unittest.TestCase):
+    def test_dispatch_releases_intermediates_without_recycling_ids(self):
+        import gc
+        import weakref
+        from model_trace.dispatch import DispatchRecorder
+
+        recorder = DispatchRecorder(torch.nn.Identity())
+        x = torch.ones(8)
+        with recorder:
+            y = x + 1
+            z = y.view(2, 4)
+            old = weakref.ref(y)
+            storage = weakref.ref(y.untyped_storage())
+            del y, z
+            gc.collect()
+            self.assertIsNone(old())
+            self.assertIsNone(storage())
+            w = x + 2
+        first, view, last = recorder.nodes()
+        self.assertEqual(first["output"]["storage_id"], view["output"]["storage_id"])
+        self.assertIn(0, view["deps"])
+        for key in ("storage_id", "tensor_id"):
+            self.assertNotEqual(first["output"][key], last["output"][key])
+        self.assertEqual(w.shape, x.shape)
+
     def test_contract(self):
         fixture = json.loads((FIXTURES / "op-model/execution_graph.json").read_text())
         for graph in (fixture, json.loads(json.dumps(build(), allow_nan=False))):

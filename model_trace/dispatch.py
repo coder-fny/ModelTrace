@@ -13,7 +13,7 @@ def tensors(value):
 
 
 class DispatchRecorder(TorchDispatchMode):
-    """One forward. Keep object identities alive until both exports are built."""
+    """One forward. Keep metadata without pinning transient device tensors."""
 
     def __init__(self, model):
         super().__init__()
@@ -21,7 +21,7 @@ class DispatchRecorder(TorchDispatchMode):
         self.names = {id(p): name for name, p in model.named_parameters()}
         self.weights = {storage_of(p): name for name, p in model.named_parameters()
                         if storage_of(p) is not None}
-        self.ids = Identities()
+        self.ids = Identities(weak=True)
         self.schemas = {}
         self.graph_nodes = []
         self.producer = {}
@@ -32,6 +32,9 @@ class DispatchRecorder(TorchDispatchMode):
         self.modules = []
         self.stacks = {}
         self.capture_stacks = False
+        self._stack_ids = {}
+        self._codes = {}
+        self._parameters = {}
 
     def stack_id(self):
         """Intern Python frames without retaining frames, arguments or source text."""
@@ -40,12 +43,19 @@ class DispatchRecorder(TorchDispatchMode):
         frames = []
         while frame is not None:
             code = frame.f_code
-            path = code.co_filename.split("/site-packages/")[-1]
             if code.co_name != "__torch_dispatch__":
-                frames.append(f"{path}:{frame.f_lineno} in {code.co_name}")
+                # Avoid repeatedly hashing whole code objects on deep model stacks.
+                ref = id(code)
+                self._codes.setdefault(ref, code)
+                frames.append((ref, frame.f_lineno))
             frame = frame.f_back
-        stack = "\n".join(frames)
-        return self.stacks.setdefault(stack, len(self.stacks))
+        key = tuple(frames)
+        if key not in self._stack_ids:
+            stack = "\n".join(
+                f"{c.co_filename.split('/site-packages/')[-1]}:{line} in {c.co_name}"
+                for ref, line in frames for c in (self._codes[ref],))
+            self._stack_ids[key] = self.stacks.setdefault(stack, len(self.stacks))
+        return self._stack_ids[key]
 
     @contextmanager
     def layers(self, layers, *, scopes=False):
@@ -54,6 +64,9 @@ class DispatchRecorder(TorchDispatchMode):
         active = []
 
         def enter(module, path):
+            # Python profiling scopes cannot become part of a Dynamo full graph.
+            if torch.compiler.is_compiling():
+                return
             self.modules.append(path)
             if module in indices:
                 self.layer = f"Layer {indices[module]}"
@@ -66,6 +79,8 @@ class DispatchRecorder(TorchDispatchMode):
                 frame.enter_context(torch.profiler.record_function("MTModule/" + path))
 
         def leave(module, args, output):
+            if torch.compiler.is_compiling():
+                return
             if scopes:
                 active.pop().close()
             self.modules.pop()
@@ -79,14 +94,17 @@ class DispatchRecorder(TorchDispatchMode):
                 stack.enter_context(module.register_forward_hook(leave, always_call=True))
             yield
 
+    def invoke(self, func, args, kwargs):
+        return func(*args, **kwargs)
+
     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
         kwargs = kwargs or {}
         # Profiler scopes carry opaque handles, not model data or device work.
-        if str(func).startswith("profiler._record_function_"):
+        op = str(func)
+        if op.startswith("profiler._record_function_"):
             return func(*args, **kwargs)
         index = len(self.records)
         name = f"op{index}"
-        op = str(func)
         schema = getattr(func, "_schema", None)
         missing = []
         if schema is None:
@@ -113,7 +131,11 @@ class DispatchRecorder(TorchDispatchMode):
                         op=param or tid, inputs=[], weights=[], deps=[], output=meta,
                         origin="ascend_dispatch", missing=[]))
                 source = self.producer[tid]
-                inputs.append(dict(id=source, tensor=meta))
+                inputs.append(dict(id=source, tensor=meta, device_type=t.device.type))
+                if t.device.type == "cpu" and t.is_pinned():
+                    inputs[-1]["pinned"] = True
+                if getattr(self, "controls", None):
+                    self.controls.observe(inputs[-1], t, arg, op, writer=self.last_write.get(sid))
                 deps.append(source)
                 if param:
                     weights.append(dict(name=param, operand=source, storage=meta))
@@ -126,24 +148,29 @@ class DispatchRecorder(TorchDispatchMode):
                 prev = source if source.startswith("op") else self.storage_source.get(sid)
                 legacy_inputs.append(dict(tensor=meta, source=int(prev[2:]) if prev else None,
                                           weight=param))
-                legacy_deps.extend(int(s[2:]) for s in (prev, self.last_write.get(sid)) if s)
+                legacy_deps.extend(int(s[2:]) for s in (prev, self.last_write.get(sid)) if s and s.startswith("op"))
                 return dict(edge=i)
             return encode(v, path, missing, edge)
 
-        params = schema.arguments if schema else []
-        named = {p.name: p for p in params}
+        if op not in self._parameters:
+            params = schema.arguments if schema else []
+            self._parameters[op] = params, {p.name: p for p in params}
+        params, named = self._parameters[op]
         positional = [argument(v, f"call.args[{i}]", params[i] if i < len(params) else None)
                       for i, v in enumerate(args)]
         keywords = {k: argument(v, "call.kwargs."+k, named.get(k)) for k, v in kwargs.items()}
         with torch.profiler.record_function(f"MT/{index}/{func}"):
-            out = func(*args, **kwargs)
+            out = self.invoke(func, args, kwargs)
+        if getattr(self, "controls", None) and schema is None:
+            self.controls.invalidate()
         output = self.ids.metadata(out, missing)
         for sid in targets:
             if sid is not None:
                 self.last_write[sid] = name
         for t in tensors(out):
             self.producer[self.ids.tensors[t]] = name
-            sid = self.ids.storages.get(storage_of(t))
+            storage = storage_of(t)
+            sid = self.ids.storages.get(storage) if storage is not None else None
             if sid is not None:
                 self.storage_source.setdefault(sid, name)
         call = dict(schema_ref=op if schema else None, args=positional, kwargs=keywords,

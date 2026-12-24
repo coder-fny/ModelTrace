@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1520" height="1800" viewBox="0 0 760 900" role="img" aria-labelledby="title desc">
+<title id="title">ModelTrace 整体架构</title>
+<desc id="desc">ModelTrace 在单卡执行原生前向，模拟跨卡通信，同时采集调用上下文与设备任务，输出 Chrome 时间轴和可选执行图。CPU 静态分析为独立入口。</desc>
+<style>
+text{font:14px "PingFang SC","Microsoft YaHei",sans-serif;fill:#192e43}
+.h{font-size:17px;font-weight:600}.s{font-size:13px;fill:#40566b}.t{font-size:23px;font-weight:600}
+.native{fill:#e6f6f2;stroke:#399886}.mt{fill:#eff5ff;stroke:#78a0d5}.sim{fill:#fff6e7;stroke:#c68b3c;stroke-dasharray:5 3}
+.flow{stroke:#52667b;stroke-width:1.5;fill:none;stroke-linejoin:round;stroke-linecap:round}
+.rule{stroke:#b9ccdb;fill:none}.center{text-anchor:middle}
+</style>
+<rect width="760" height="900" fill="#ffffff"/>
+<text x="24" y="38" class="t">ModelTrace 整体架构</text>
+<rect x="356" y="25" width="15" height="13" class="mt"/><text x="379" y="37">ModelTrace</text>
+<rect x="482" y="25" width="15" height="13" class="native"/><text x="505" y="37">vLLM Ascend</text>
+<rect x="625" y="25" width="15" height="13" class="sim"/><text x="648" y="37">虚拟通信</text>
+<g id="configuration">
+<rect x="24" y="62" width="712" height="99" rx="9" class="mt"/>
+<path d="M260 77V146 M488 77V146" class="rule"/>
+<text x="42" y="91" class="h">model_trace.native</text>
+<text x="42" y="116">config.json + 并行配置</text>
+<text x="42" y="139" class="s">TP / DP / EP / PP / SP / DCP</text>
+<text x="279" y="91" class="h">Prefill</text><text x="279" y="116">bs × prompt_len</text><text x="279" y="139" class="s">新请求，无历史 KV</text>
+<text x="506" y="91" class="h">Decode</text><text x="506" y="116">bs × 1</text><text x="506" y="139" class="s">按 context 设置历史长度</text>
+</g>
+<path d="M251 162V190m-5 -6 5 6 5 -6 M619 162V190m-5 -6 5 6 5 -6" class="flow"/>
+<text x="265" y="181" class="s">每次选择一个阶段</text>
+<g id="execution">
+<rect x="24" y="193" width="454" height="223" rx="9" class="native"/>
+<text x="44" y="223" class="h">单卡原生执行</text><text x="195" y="222" class="s">NPUWorker → NPUModelRunner</text>
+<text x="44" y="248">Eager 模式 · 占位权重 · 原生 KV Cache 规划</text>
+<rect x="42" y="265" width="418" height="59" rx="5" class="mt"/>
+<text x="55" y="288">runner.schedule_batch 构造 SchedulerOutput</text>
+<text x="55" y="310" class="s">调用原生 KVCacheManager.allocate_slots 分配缓存槽</text>
+<path d="M251 325V344m-5 -6 5 6 5 -6" class="flow"/>
+<text x="44" y="366">execute_model → MetadataBuilder → 模型 Forward</text>
+<text x="44" y="392" class="s">原生 Attention、MoE 及受支持的 DCP 合并计算</text>
+<rect x="518" y="193" width="218" height="223" rx="9" class="sim"/>
+<text x="534" y="223" class="h">通信模拟 · virtual.py</text>
+<text x="534" y="252">单 rank HCCL 初始化</text>
+<text x="534" y="276">建立逻辑并行组</text>
+<text x="534" y="300">用本地副本模拟集合通信</text>
+<path d="M534 319H720" class="rule"/>
+<text x="534" y="344">PP 阶段间传递</text>
+<text x="534" y="367">真实中间张量</text>
+<text x="534" y="391" class="s">通过 safetensors 读写</text>
+<path class="flow" d="M484 357H512m-6 -5 6 5 -6 5 M512 377H484m6 -5 -6 5 6 5"/>
+</g>
+<path class="flow" d="M251 417V437H199V455m-5 -6 5 6 5 -6 M251 437H562V455m-5 -6 5 6 5 -6"/>
+<text x="327" y="431" class="s">同一次前向</text>
+<g id="capture">
+<rect x="24" y="458" width="348" height="88" rx="8" class="mt"/>
+<rect x="388" y="458" width="348" height="88" rx="8" class="mt"/>
+<text x="42" y="485" class="h">调用上下文</text><text x="42" y="510">TorchDispatch · 模块钩子 · Triton 标记</text><text x="42" y="532" class="s">层和模块范围、张量依赖、Python 调用栈</text>
+<text x="406" y="485" class="h">设备任务</text><text x="406" y="510">torch_npu.profiler · CANN</text><text x="406" y="532" class="s">NPU Kernel、内存拷贝、流编号及关联 ID</text>
+<path d="M199 547V562H562V547 M380 562V578m-5 -6 5 6 5 -6" class="flow"/>
+<rect x="24" y="581" width="712" height="69" rx="8" class="mt"/>
+<text x="42" y="609" class="h">构建执行图与关联设备任务</text><text x="42" y="633">通过 Flow ID 和执行范围归属算子，按规则推导 Shape 中与批量有关的 bs 维度</text>
+</g>
+<path class="flow" d="M199 651V679m-5 -6 5 6 5 -6 M562 651V679m-5 -6 5 6 5 -6"/>
+<g id="outputs">
+<text x="24" y="703" class="h">trace_view.json</text><text x="198" y="702" class="s">默认 · chrome://tracing</text>
+<g class="center">
+<path d="M24 715H198V737H24Z M198 739H372V761H198Z" class="native"/>
+<path d="M198 715H372V737H198Z M24 739H198V761H24Z" class="mt"/>
+<text x="111" y="731" class="s">Layer 1</text><text x="285" y="731" class="s">Layer 2</text>
+<text x="111" y="755" class="s">MoE</text><text x="285" y="755" class="s">Attention</text>
+<path d="M24 764H372V782H24Z M67.5 764V782 M111 764V782 M154.5 764V782 M198 764V782 M241.5 764V782 M285 764V782 M328.5 764V782" class="mt"/>
+</g>
+<text x="24" y="804" class="s">示意 · 算子等宽，横轴表示顺序，点击查看详情</text>
+<text x="402" y="703" class="h">execution_graph.json</text><text x="604" y="702" class="s">可选 · --artifacts</text>
+<text x="402" y="733">op-model 读取执行图与算子用例</text>
+<text x="402" y="764" class="s">同时保留原始记录</text>
+<text x="402" y="787" class="s">dispatch.json · kv_metadata.json · trace.json</text>
+</g>
+<path d="M24 825H736" class="rule"/>
+<text x="24" y="853" class="h">独立的 CPU 静态分析</text><text x="231" y="852" class="s">model-trace → auto_trace → FakeTensor / FX → report / timeline</text>
+<text x="24" y="879">从模型配置生成静态执行图、覆盖率、张量生命周期与静态时间轴</text>
+</svg>

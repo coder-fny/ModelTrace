@@ -16,9 +16,10 @@ from torch._subclasses.fake_tensor import FakeTensorMode
 from torch.profiler import record_function
 from vllm.models.deepseek_v41.nvidia import model as ds
 
-from model_trace.trace import HERE, profile_forward, routing, capture_forward
+from model_trace.bundled import DSV41_SHAPE
+from model_trace.trace import profile_forward, routing, capture_forward
 
-CONFIG = HERE.parent / "msmodeling/tests/assets/model_config/deepseek_v41_flash/config.json"
+CONFIG = DSV41_SHAPE
 
 
 def pre(r, *args, **kwargs):

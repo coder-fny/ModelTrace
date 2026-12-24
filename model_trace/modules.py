@@ -49,6 +49,8 @@ def scoped_role(scope, kernel, fallback, moe):
     """Resolve functional submodules inside a measured module range."""
     path = scope.get("MTModule", "")
     launch = scope.get("MTTriton", "")
+    if "mega_mhc" in kernel.lower():
+        return "mHC"
     if "indexer" in launch or (".self_attn" in path and "indexer" in kernel.lower()):
         return "Indexer"
     if ".compressor." in launch or (".self_attn" in path and kernel in

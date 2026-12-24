@@ -23,3 +23,21 @@ dist/
 .vscode/
 
 /demo-dsv41/tokenizer*.json
+
+# Local benchmarks, databases, weights and device traces
+/epbench/
+/artifacts/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.safetensors
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.pem
+*.key
+.profiler/
+**/ASCEND_PROFILER_OUTPUT/
+/.venv-*/

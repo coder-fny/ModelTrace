@@ -1,0 +1,6 @@
+include CONTRIBUTING.md
+include auto_trace.py trace.py dsv41.py
+recursive-include docs *.md *.svg *.png
+recursive-include examples *.py *.json *.serve *.md
+recursive-include tests *.py *.json
+include demo*/config.json demo-dsv41/shape.json demo-dsv41/fetch-tokenizer.sh

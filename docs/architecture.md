@@ -1,5 +1,23 @@
 # 架构与实现
 
+![ModelTrace 执行流程](model-trace-serve.svg)
+
+[高清流程图](model-trace-serve.png) · [配置文件入口](model-trace-flow.svg) · [原架构总览](model-trace.svg)
+
+[Ascend 采集入口](ascend.md#从模型配置生成-chrome-设备时间轴)每次运行一个阶段。比较 Prefill 和 Decode 时，分别采集并保存两份 `trace_view.json`。单卡使用占位权重和虚拟通信，适合检查算子顺序与逻辑 Shape，不能据此验证多卡数值或性能。
+
+## 从 vLLM 启动命令导入配置
+
+可直接输入 `vllm serve` 命令文本，复用对应版本的 vLLM 参数解析器读取模型路径、并行配置和引擎选项。只解析参数，不执行 shell 或启动服务。对无法复现的选项明确提示，并列出单卡采集对原配置的覆盖项，例如占位权重与单进程物理 DP。Ascend 自行选择通信路径。模拟通信按调用合并为一格并标注 [sim]，融合算子通过实际设备记录识别。
+
+采集时另选目标 rank、阶段、bs 和序列长度。服务并发上限不能确定某一步的实际批量。启动命令入口复用本地模型目录，无需额外提供并行 JSON。见[运行示例](ascend.md#从-vllm-启动命令采集)。
+
+## 与 OP-Model 的接口
+
+[模型采集、单算子回放与性能预测架构图](model-performance-architecture.svg) 展示两个项目的分工。ModelTrace 导出执行图和设备任务，OP-Model 负责管理用例和性能样本。离线形状示例不产生设备测量值。
+
+## CPU 静态分析流程
+
 ```mermaid
 flowchart TD
   A[本地 config.json] --> B[auto_trace.discover]

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ModelTrace · Kernel 数据流</title>
+<style>
+*{box-sizing:border-box}body{background:#101720;color:#e5eef7;font:14px system-ui,sans-serif;margin:0}main{max-width:2000px;margin:auto;padding:22px}
+header,nav,.row{display:flex;align-items:center;gap:16px;flex-wrap:wrap}header{justify-content:space-between}h1{font-size:21px;margin:0}b{color:#65ded5}
+nav{padding:20px 0 14px;gap:14px}input,select,button{background:#202e40;border:1px solid #35475e;border-radius:6px;color:inherit;font:inherit;padding:7px 10px;cursor:pointer}
+input[type=range]{padding:0;width:105px;vertical-align:middle;accent-color:#56d5c9}#seek{flex:1}label,small,.muted{color:#abc0d5}#find{width:137px;cursor:text}
+#chart{width:100%;display:block;border:1px solid #2b4053;border-radius:10px;touch-action:none;cursor:grab}#chart:active{cursor:grabbing}
+#info{margin-top:18px;padding:18px 20px;background:#182332;border-radius:10px;border:1px solid #2a394e;line-height:1.9;overflow-wrap:anywhere}
+#info button{padding:4px 9px;margin:2px 6px;color:#9dece7}button:hover{border-color:#65ded5}.row{margin-top:12px;gap:9px}#where{min-width:110px;text-align:center}
+code{color:#c6dbed;white-space:pre-wrap}#notice{color:#ffbb81}
+</style>
+<main>
+<header><h1><b>ModelTrace</b>　Kernel 数据流</h1><span id="model"></span></header>
+<nav><select id="phase" aria-label="推理阶段"></select><select id="layer" aria-label="跳转到层"></select>
+<label>行距 <input type="range" min="60" max="360" value="180" id="gap"> <span id="px"></span></label>
+<label>格宽 <input type="range" min="36" max="310" value="126" id="zoom"></label>
+<input id="find" placeholder="算子 ID 或 k 编号" aria-label="查找调用"><button id="jump">定位</button>
+<button id="clear">全部连线</button><span id="notice"></span></nav>
+<canvas id="chart"></canvas>
+<div class="row"><button id="prev">‹</button><input id="seek" aria-label="逻辑位置" type="range" min="0" step=".1"><button id="next">›</button><span id="where"></span></div>
+<div class="row"><small>拖动平移 · 滚轮缩放 · 点击 Kernel 聚焦上下游 · 双击重置选择</small><small style="color:#58ddd4">● 跨行</small><small style="color:#ffbd72">● 同行</small><small>横轴为压缩后的并发位置，格宽不代表耗时</small></div>
+<div id="info"></div></main>
+<script>
+const data=__TRACE__, $=id=>document.getElementById(id),c=$('chart'),ctx=c.getContext('2d');
+let d,sel,offset,unit,W,H,lanes,end,gap,drag,boxes;
+const pad=102, y=i=>i<3?14+i*35:133+(i-3)*(gap+42), h=i=>i<3?30:42;
+const x=i=>pad+(i-offset)*unit, center=i=>d.rows[i][1]+d.rows[i][2]/2;
+const short=s=>s.replace(/^aclnn/,'').replace(/\.default$/,'').replace(/^(aten|npu|_C_ascend)\./,'').replace(/^triton\..*\./,'');
+function text(t,a,b,limit,color='#f7fafc',font='13px system-ui'){
+ ctx.fillStyle=color;ctx.font=font;ctx.textBaseline='middle';t=String(t);
+ if(limit<9)return;
+ if(ctx.measureText(t).width>limit){while(t.length&&ctx.measureText(t+'…').width>limit)t=t.slice(0,-1);t+='…'}
+ ctx.fillText(t,a,b)
+}
+function draw(){
+ W=c.clientWidth;gap=+$('gap').value;unit=+$('zoom').value;H=y(lanes+2)+42+(lanes===1?gap:26);
+ $('px').textContent=gap+' px';c.style.height=H+'px';const ratio=devicePixelRatio||1;c.width=W*ratio;c.height=H*ratio;ctx.scale(ratio,ratio);
+ let span=(W-pad)/unit,max=Math.max(0,end-span);offset=Math.max(0,Math.min(max,offset));$('seek').max=max;$('seek').value=offset;
+ $('where').textContent=Math.floor(offset)+' – '+Math.ceil(offset+span)+' / '+end;
+ ctx.fillStyle='#131e2c';ctx.fillRect(0,0,W,H);boxes=[];
+ for(let i=0;i<lanes+3;i++){
+  ctx.fillStyle=i<3?'#1e2d3e':'#1a2736';ctx.fillRect(0,y(i),W,h(i));
+  text(i<3?['Layers','Modules','Operators'][i]:'Kernel '+(i-2),12,y(i)+h(i)/2,pad-15,'#c0cedd')
+ }
+ ctx.save();ctx.beginPath();ctx.rect(pad,0,W,H);ctx.clip();
+ let key=sel?.graph_node,related=new Set([...(sel?.producers||[]),...(sel?.consumers||[])]);
+ for(let j=0;j<d.rows.length;j++){
+  const [i,s,w,name,a]=d.rows[j];if(s+w<=offset||s>=offset+span)continue;
+  const l=x(s)+3,r=x(s+w)-3,t=y(i),height=h(i),picked=a&&key&&a.graph_node===key;
+  if(a)boxes.push([l,r,t,t+height,j]);
+  ctx.globalAlpha=key&&a&&!picked&&!related.has(a.graph_node)?.34:1;
+  ctx.fillStyle=picked?'#ac5b1a':i<3?['#364c68','#2a5664','#464477'][i]:['#17658c','#176956','#744987','#305da3','#915238'][j%5];
+  ctx.beginPath();ctx.roundRect(l,t,r-l,height,4);ctx.fill();
+  if(picked){ctx.strokeStyle='#ffdb90';ctx.lineWidth=2;ctx.stroke()}
+  const left=Math.max(l,pad)+7;
+  text(short(name),left,t+(a?13:height/2),r-left-5);
+  if(a)text(a.graph_node+' · S'+a.physical_stream,left,t+30,r-left-6,'#d1e4ee','11px monospace');
+  ctx.globalAlpha=1
+ }
+ for(const [u,v] of d.links){
+  const a=d.rows[u],b=d.rows[v],same=a[0]===b[0];
+  if(key&&a[4].graph_node!==key&&b[4].graph_node!==key)continue;
+  const start=x(a[1]+a[2]-.35),stop=x(b[1]+.35);
+  if(stop<pad||start>W||(!key&&(start<pad||stop>W)))continue;
+  const dir=a[0]===3?1:-1,up=y(a[0])+(dir>0?42:0),down=y(b[0])+(same?dir>0?42:0:dir>0?0:42);
+  const bend=same?Math.min(gap*.85,40+Math.sqrt(stop-start)*4):Math.abs(up-down)*.57;
+  ctx.strokeStyle=ctx.fillStyle=same?'#ffbd72':'#58ddd4';ctx.lineWidth=key?2.3:1.65;
+  ctx.beginPath();ctx.moveTo(start,up);ctx.bezierCurveTo(start,up+dir*bend,stop,down+(same?dir:-dir)*bend,stop,down);ctx.stroke();
+  const sign=same?dir:-dir;ctx.beginPath();ctx.moveTo(stop,down);ctx.lineTo(stop-4,down+sign*9);ctx.lineTo(stop+4,down+sign*9);ctx.fill()
+ }
+ ctx.restore()
+}
+function info(){
+ const area=$('info');area.replaceChildren();
+ if(!sel){area.textContent='点击任一 Kernel，查看该调用的输入输出 Shape 和前后依赖。默认只画两端都在视野内的连线。';return}
+ const k=d.rows.find(r=>r[4]===sel);
+ for(let s of [sel.graph_node+'  ·  '+sel.operator+'  ·  Stream '+sel.physical_stream,k[3],
+ '输入 '+JSON.stringify(sel.inputs)+'   输出 '+JSON.stringify(sel.outputs)]){
+  let t=document.createElement('div');t.textContent=s;area.append(t)}
+ for(let [name,ids] of [['上游',sel.producers],['下游',sel.consumers]]){
+ let line=document.createElement('div');line.textContent=name+'  '+ids.length;
+ for(const id of ids){let b=document.createElement('button');b.textContent=id;b.onclick=()=>jump(id);line.append(b)}area.append(line)}
+}
+function jump(id){
+ const i=d.rows.findIndex(r=>r[4]&&(r[4].graph_node===id||r[4].device_node===id));
+ $('notice').textContent=i<0?'未找到该调用':'';
+ if(i>=0){sel=d.rows[i][4];offset=center(i)-(W-pad)/unit/2;draw();info()}
+}
+function clear(){sel=null;$('notice').textContent='';info();draw()}
+function init(){
+ d=data[$('phase').value];lanes=Math.max(...d.rows.map(r=>r[0]))-2;end=Math.max(...d.rows.map(r=>r[1]+r[2]));
+ $('model').textContent=d.model+'　·　'+lanes+' 行 Kernel　·　'+d.links.length+' 条数据流';
+ $('layer').replaceChildren(new Option('跳转到层',''),...d.rows.filter(r=>r[0]===0&&/^Layer /.test(r[3])).map(r=>new Option(r[3],r[1])));
+ const first=d.rows.find(r=>r[0]===4)||d.rows.find(r=>r[0]===0&&r[3]==='Layer 0');
+ offset=Math.max(0,(first?.[1]||0)-3);clear();if(d.focus)jump(d.focus)
+}
+$('phase').replaceChildren(...data.map((g,i)=>new Option(g.phase,i)));$('phase').onchange=init;
+$('layer').onchange=()=>{offset=+$('layer').value;clear();$('layer').value=''};
+$('gap').oninput=draw;$('zoom').oninput=draw;$('seek').oninput=()=>{offset=+$('seek').value;draw()};
+$('next').onclick=()=>{offset+=3;draw()};$('prev').onclick=()=>{offset-=3;draw()};
+$('jump').onclick=()=>jump($('find').value.trim());$('find').onkeydown=e=>{if(e.key==='Enter')$('jump').click()};
+$('clear').onclick=c.ondblclick=clear;
+c.onpointerdown=e=>{drag=[e.clientX,offset];c.setPointerCapture(e.pointerId)};
+c.onpointermove=e=>{if(drag){offset=drag[1]+(drag[0]-e.clientX)/unit;draw()}};
+c.onpointerup=e=>{if(drag&&Math.abs(e.clientX-drag[0])<4){let b=boxes.find(([l,r,t,z])=>e.offsetX>=Math.max(pad,l)&&e.offsetX<=r&&e.offsetY>=t&&e.offsetY<=z);
+ sel=b?d.rows[b[4]][4]:null;info();draw()}drag=null};
+c.onpointercancel=()=>drag=null;
+c.onwheel=e=>{e.preventDefault();const pos=Math.max(0,e.offsetX-pad),pivot=offset+pos/unit;$('zoom').value=unit*(e.deltaY<0?1.16:.86);offset=pivot-pos/+$('zoom').value;draw()};
+window.onresize=draw;init();
+</script></html>

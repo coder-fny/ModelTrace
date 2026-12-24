@@ -13,6 +13,10 @@ def check(directory):
     cases = read("cases.json")
     run, = graph["runs"]
     resources = read("kv_metadata.json")
+    ratios = None
+    if graph["model"] == "demo-dsv41":
+        config = Path(__file__).resolve().parents[1] / "demo-dsv41" / "config.json"
+        ratios = json.loads(config.read_text())["text_config"]["compress_ratios"]
     expected = [run.get("local_context", run["context"]) + run.get("query_len", 1)] * run["tokens"]
     assert resources and all(r["seq_lens"] == expected for r in resources.values())
     for name, resource in resources.items():
@@ -31,7 +35,18 @@ def check(directory):
         elif not name.endswith(".compressor.state_cache"):
             slots = resource["slot_mapping"]
             assert len(slots) == run.get("scheduled_tokens", run["tokens"])
-            if run.get("cp", 1) == 1:
+            if ratios and name.endswith((".long_kv_cache", ".indexer.k_cache")):
+                # Ascend compressed_slot_mapping writes only the last token
+                # in each compression group. Other rows have no assigned slot.
+                ratio = ratios[int(name.split(".layers.")[1].split(".")[0])]
+                assert ratio > 0
+                for i, slot in enumerate(slots):
+                    position = run["context"] + i % run.get("query_len", 1)
+                    if (position + 1) % ratio:
+                        assert slot == [-1, -1], (name, i, slot)
+                    else:
+                        assert len(slot) == 2 and min(slot) >= 0, (name, i, slot)
+            elif run.get("cp", 1) == 1:
                 assert all(min(s) >= 0 if isinstance(s, list) else s >= 0 for s in slots), name
     assert graph["runner"] == "NPUModelRunner"
     assert graph["metadata_builders"] and graph["cache_blocks"] > 0
@@ -53,7 +68,38 @@ def check(directory):
     start, end = run.get("layer_range", (0, depth))
     events = read("trace_view.json")["traceEvents"]
     ops = [e for e in events if e["ph"] == "X" and e["tid"] == 3]
+    launches = {n["launch_id"]: n for n in run["nodes"] if n.get("origin") == "triton"
+                and n["kind"] == "call_function"}
+    if launches:
+        seen = set()
+        for event in ops:
+            info = event["args"]
+            if info.get("stack_source") != "triton":
+                continue
+            node = launches[info["launch_id"]]
+            seen.add(node["launch_id"])
+            assert node["op"] == info["operator"] and node["id"] == info["graph_node"]
+            assert node["op_context"]["grid"] == info["grid"] and info["python_stack"]
+            assert info["scope"]["MTTriton"] == node["op_context"]["kernel"]
+        assert seen == set(launches), set(launches) - seen
     assert all(e["dur"] == 1 and e["ts"] == i for i, e in enumerate(ops))
+    simulated = {n["dispatch_id"]: n for n in run["nodes"]
+                 if n.get("op_context", {}).get("collective")}
+    if simulated:
+        visible = [e for e in ops if e["args"].get("simulation_kernels")]
+        assert Counter(e["args"]["dispatch_id"] for e in visible) == Counter(simulated.keys())
+        proxy = {ref["node"] for case in cases["cases"] if case["fidelity"] == "proxy"
+                 for ref in case["refs"]}
+        for e in visible:
+            a = e["args"]
+            node = simulated[a["dispatch_id"]]
+            assert node["id"] in proxy and node["op"] == a["operator"]
+            assert a["simulated"] and node["op_context"]["collective"] in e["name"]
+            assert "kernel" not in a and a["python_stack"]
+        for e in ops:
+            if e["cat"] == "NPU fusion":
+                assert e["args"]["fusion"] == e["args"]["operator"]
+                assert e["args"]["kernel"] and not e["args"].get("simulated")
     for track in (1, 2):
         spans = [e for e in events if e["ph"] == "X" and e["tid"] == track]
         assert sum(e["dur"] for e in spans) == len(ops)
@@ -72,7 +118,7 @@ def check(directory):
             assert merged["inputs"][0]["tensor"]["shape"][1] == merged["output"]["shape"][1] * run["cp"]
             tasks = [e["args"] for e in ops if e["args"]["layer"] == f"Layer {i}"]
             assert any(t.get("communication") == "Simulated DCP AllToAll" for t in tasks)
-            assert any("merge" in t["kernel"] and "dcp" in t["python_stack"] for t in tasks)
+            assert any("merge" in t.get("kernel", "") and "dcp" in t["python_stack"] for t in tasks)
     if graph["model"] == "demo-dsv41":
         assert run["ep"] == 64 and depth == 40
         indexer = [n["layer"] for n in run["nodes"]
@@ -89,7 +135,7 @@ def check(directory):
             hits = {name: [] for name in roles}
             for e in ops:
                 a = e["args"]
-                name = a["kernel"]
+                name = a.get("kernel")
                 if name not in roles:
                     continue
                 scope = a["scope"]

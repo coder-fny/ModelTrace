@@ -87,19 +87,30 @@ def storage_of(t):
 
 
 class Identities:
-    def __init__(self):
-        self.tensors = {}
-        self.storages = {}
+    def __init__(self, *, weak=False):
+        # Live NPU intermediates can be GiBs each. Preserve aliases while live,
+        # but do not extend the lifetime of a layer's buffers during capture.
+        from torch.utils.weak import WeakIdKeyDictionary
+        mapping = WeakIdKeyDictionary if weak else dict
+        self.tensors = mapping()
+        self.storages = mapping()
+        self.next_tensor = self.next_storage = 0
 
     def metadata(self, value, missing, path="output"):
         if isinstance(value, torch.Tensor):
             key = storage_of(value)
+            if value not in self.tensors:
+                self.tensors[value] = f"t{self.next_tensor}"
+                self.next_tensor += 1
             meta = dict(shape=list(value.shape), dtype=str(value.dtype).removeprefix("torch."),
                         layout=str(value.layout).removeprefix("torch."),
-                        tensor_id=self.tensors.setdefault(value, f"t{len(self.tensors)}"),
+                        tensor_id=self.tensors[value],
                         storage_id=None, stride=None, storage_offset=None)
             if key is not None:
-                meta["storage_id"] = self.storages.setdefault(key, f"s{len(self.storages)}")
+                if key not in self.storages:
+                    self.storages[key] = f"s{self.next_storage}"
+                    self.next_storage += 1
+                meta["storage_id"] = self.storages[key]
             if value.layout == torch.strided:
                 meta.update(stride=list(value.stride()), storage_offset=value.storage_offset())
             for field in ("stride", "storage_offset", "storage_id"):

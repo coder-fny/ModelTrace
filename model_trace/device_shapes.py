@@ -148,7 +148,26 @@ def runner_shapes(node, batch, topk, sp=1, dp=1):
                 if scale.denominator != 1:
                     dims[axis] += f"/{scale.denominator}"
 
-    if node.get("force_eplb"):
+    ctx = node.get("op_context") or {}
+    if op in ("npu_moe_distribute_dispatch_v2", "npu_moe_distribute_combine_v2"):
+        mask = node.get("kwargs", {}).get("x_active_mask")
+        if isinstance(mask, dict) and "edge" in mask:
+            mark([inputs[mask["edge"]]])
+    if ctx.get("collective") in ("AllGather", "ReduceScatter") and ctx["group"] in ("ep", "dp"):
+        for shape in inputs[:1] + outputs:
+            if shape and shape[0] == batch * dp:
+                shape[0] = f"{dp}B"
+            elif shape and shape[0] == batch:
+                shape[0] = "B"
+    elif op == "npu_moe_distribute_dispatch_v2":
+        mark(inputs[:2])
+        if not node.get("kwargs", {}).get("global_bs"):
+            for shape in outputs[:3]:
+                if shape and shape[0] and shape[0] % batch == 0:
+                    shape[0] = f"{shape[0] // batch}B"
+    elif op == "npu_moe_distribute_combine_v2":
+        mark(inputs[1:2] + inputs[4:5] + outputs)
+    elif node.get("force_eplb"):
         # Ascend constructs one cached ID per expanded token in the routing table.
         local = batch * dp
         mark(inputs + outputs, copies=True)
@@ -248,7 +267,7 @@ def device_case(case):
             local = flash_shapes(node, case.get("tokens", 1), case.get("topk", 1))
             if local is not None:
                 rule = local
-        if (case.get("runner") or case.get("sparse")) and name in ("EVENT WAIT", "EVENT RECORD"):
+        if (case.get("runner") or case.get("sparse")) and name in ("EVENT WAIT", "EVENT RECORD", "PROFILING_ENABLE", "PROFILING_DISABLE"):
             continue
         label = name.removeprefix("aclnn").split("_")[0] or name
         if "Matmul" in name or "Addmm" in name:
@@ -301,9 +320,23 @@ def device_case(case):
         if fallback not in ("Norm", "Embedding", "mHC", "Indexer", "Compressor", "Linear Attention", "MoE"):
             fallback = case.get("module_roles", {}).get(path, fallback)
         role = scoped_role(scope, name, fallback, case.get("topk", 1) > 1)
-        tasks.append(dict(index=len(tasks), name=name, ts=t["ts"], dur=t["dur"],
+        triton = case.get("triton_nodes", {}).get(scope.get("launch_id"), {})
+        call = triton or case.get("calls", {}).get(t["parent"]) or case.get(
+            "native_nodes", {}).get(scope.get("MTEntry"), {})
+        if call.get("origin") == "native":
+            node = call
+            label = call["op"].rsplit(".", 1)[-1]
+            if "layer" in call:
+                scope = dict(scope, MTLayer=f"Layer {call['layer']}")
+            stack = case["python_stacks"][call["python_stack_id"]]
+            stack_source = "native"
+            t = dict(t, inputs=[item["tensor"]["shape"] for item in call["inputs"]])
+        tasks.append(dict(index=len(tasks), device_row=t.get("device_row"),
+                          call=call, case_id=case.get("case_ids", {}).get(call.get("id")), name=name, ts=t["ts"], dur=t["dur"],
+                          composite_path=(triton or node).get("composite_path"),
+                          triton_node=triton.get("id"), triton_context=triton.get("op_context"),
                           op_context=node.get("op_context"),
-                          python_stack=stack, stack_source=stack_source, dispatch_id=t["parent"], module=role, scope=scope, operands=operands, op=node.get("op"), label=label, stream=t["stream"], kind=t["kind"],
+                          python_stack=stack, stack_source=stack_source, dispatch_id=t["parent"], module=role, scope=scope, operands=operands, op=triton.get("op", node.get("op") or scope.get("composite_op")), label=label, stream=t["stream"], kind=t["kind"],
                           layer=scope.get("MTLayer", node.get("layer", "NPU")), inputs=t["inputs"],
                           copy="COPY" in name.upper() or "MEMCPY" in name.upper(),
                           rule=rule))

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ModelTrace · 算子数据流</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f7fa;color:#172b42;font:14px system-ui,sans-serif}
+main{max-width:1450px;margin:auto;padding:30px 4vw}header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:22px}h1{font-size:24px;margin:0}b{color:#096b75}small,p{color:#526a80;line-height:1.7}
+button,select,input{font:inherit;border:1px solid #ced9e3;border-radius:8px;padding:10px 13px;background:white;color:inherit;max-width:100%}
+button,select{cursor:pointer}button:hover{border-color:#087881;background:#eefafa}select{max-width:24vw}#node{flex:1;max-width:100%;min-width:200px}
+section{background:white;border:1px solid #dbe3eb;border-radius:14px;padding:22px;margin:18px 0}
+.grid{display:grid;grid-template-columns:30% 30% 30%;justify-content:space-between}
+#map{position:relative;min-height:212px;align-items:center;padding:16px 0}
+#map>div{display:grid;gap:12px;z-index:1;min-width:0}#map button{text-align:left;padding:15px;box-shadow:0 3px 7px #172b4208;overflow-wrap:anywhere}
+#map strong{display:block;font:600 15px ui-monospace,monospace;margin:6px 0}
+#center button{background:#103854;color:white;border:1px solid #103854}#center small{color:#bcd7e8}
+svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+h3{font-size:14px;margin:0;color:#537087}table{width:100%;border-collapse:collapse;table-layout:fixed;margin-top:10px}
+td,th{text-align:left;padding:10px 7px;border-bottom:1px solid #e8edf1;overflow-wrap:anywhere}th{color:#527085;font-weight:500}
+code,pre{font:13px/1.75 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#details{margin-top:12px}#back:disabled{opacity:.45}#count{margin-left:auto}
+</style>
+<main><header><h1><b>ModelTrace</b>　算子数据流</h1><span id="model"></span></header>
+<div class="row"><select id="phase" aria-label="阶段"></select><select id="layer" aria-label="层"></select><input id="query" placeholder="查找 ID、模块、算子" aria-label="查找"><select id="node" aria-label="算子"></select><button id="back">返回</button></div>
+<section><div class="grid"><h3 id="inTitle"></h3><h3>当前调用</h3><h3 id="outTitle"></h3></div>
+<div id="map" class="grid"><div id="left"></div><div id="center"></div><div id="right"></div><svg id="lines"><defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6Z" fill="#13838b"/></marker></defs><g id="paths"></g></svg></div>
+<div class="row"><small>点击两侧算子继续追踪。箭头表示张量来源或存储写入，已跳过没有计算 Kernel 的中间调用。</small><small id="count"></small></div></section>
+<section><h3>当前算子 · 实际输入 Shape 与设备 Kernel</h3><pre id="details"></pre>
+<h3>数据流证据</h3><table><thead><tr><th>来源 → 消费者</th><th>消费端输入（从 0 开始）</th><th>张量 / 存储</th><th>追踪依据</th><th>中间调用</th></tr></thead><tbody id="evidence"></tbody></table></section>
+<p>仅显示当前节点附近的数据流。同一条物理流上的执行次序不会自动形成箭头。共享输入可以提示潜在并行机会，实际调度前还需核查别名写入、隐式状态和硬件资源竞争。[sim] 标记通信模拟中的本地计算。</p></main>
+<script>
+const data=__PAYLOAD__, el=id=>document.getElementById(id), historyStack=[];
+let current, graph;
+function options(id,rows){el(id).replaceChildren(...rows.map(([k,v])=>new Option(v,k)))}
+function title(n){return n.id+' · '+n.module+' · '+n.op}
+function selectList(){
+ const q=el('query').value.trim().toLowerCase(), layer=el('layer').value;
+ const nodes=Object.values(graph.nodes).filter(n=>(!layer||layer===n.layer)&&title(n).toLowerCase().includes(q));
+ options('node',nodes.map(n=>[n.id,title(n)]));
+ if(nodes.some(n=>n.id===current)) el('node').value=current;
+ else el('node').selectedIndex=-1;
+}
+function card(id,key){
+ let n=graph.nodes[key],b=document.createElement('button');
+ for(const [tag,str] of [['small',key+' · '+n.layer+' / '+n.module],['strong',(n.simulated?'[sim] ':'')+n.op],['small','Stream '+n.streams.join(', ')+'　·　'+n.kernels.length+' Kernel']]){
+ const item=document.createElement(tag);item.textContent=str;b.append(item)}
+ b.onclick=()=>go(key);el(id).append(b)
+}
+function draw(){
+ const box=el('map').getBoundingClientRect(),center=el('center').firstChild.getBoundingClientRect();
+ el('paths').replaceChildren();
+ for(let side of ['left','right']) for(let b of el(side).children){
+ let r=b.getBoundingClientRect(),[a,z]=side==='left'?[r,center]:[center,r];
+ const x=a.right-box.left,y=a.top+a.height/2-box.top,u=z.left-box.left-2,v=z.top+z.height/2-box.top,m=(x+u)/2;
+ let p=document.createElementNS('http://www.w3.org/2000/svg','path');
+ p.setAttribute('d','M'+x+' '+y+' C'+m+' '+y+' '+m+' '+v+' '+u+' '+v);p.setAttribute('fill','none');p.setAttribute('stroke','#13838b');p.setAttribute('stroke-width',1.6);p.setAttribute('marker-end','url(#arrow)');el('paths').append(p)
+ }}
+function go(key,remember=true){
+ if(!graph.nodes[key])return;
+ if(remember&&current&&key!==current)historyStack.push(current);
+ current=key;let n=graph.nodes[key];
+ el('back').disabled=!historyStack.length;el('query').value='';el('layer').value=n.layer;selectList();
+ for(let id of ['left','right','center','evidence'])el(id).replaceChildren();
+ el('inTitle').textContent='上游 · '+n.inputs.length;el('outTitle').textContent='下游 · '+n.outputs.length;
+ card('center',key);
+ function edge(a,b){for(let e of graph.links[a+'>'+b]){
+ let tr=el('evidence').insertRow();for(let text of [a+' → '+b,e.input,(e.tensor||'—')+' / '+(e.storage||'—'),e.kind==='input'?'输入来源':'共享存储最近写入',e.via.join(' → ')||'直接'])tr.insertCell().textContent=text}}
+ for(let k of n.inputs){card('left',k);edge(k,key)}
+ for(let k of n.outputs){card('right',k);edge(key,k)}
+ el('details').textContent=n.shapes.map(s=>JSON.stringify(s)).join('  ')+'\n'+n.kernels.join('\n')+'\ncase_id  '+(n.case_id||'—');draw()
+}
+function init(){
+ graph=data[el('phase').value];current=null;historyStack.length=0;
+ el('model').textContent=graph.model;let nodes=Object.values(graph.nodes);
+ options('layer',[['','全部层'],...Array.from(new Set(nodes.map(n=>n.layer)),x=>[x,x])]);
+ el('count').textContent=nodes.length+' 次调用 · '+Object.keys(graph.links).length+' 条边';
+ go(graph.nodes[graph.focus]?graph.focus:nodes.find(n=>n.outputs.length===2&&n.inputs.length===1&&n.layer==='Layer 0')?.id||nodes[0].id)
+}
+options('phase',data.map((v,i)=>[i,v.phase]));el('phase').onchange=init;
+el('layer').onchange=()=>{el('query').value='';selectList();go(el('node').options[0]?.value)};
+el('query').oninput=()=>{el('layer').value='';selectList()};
+el('query').onkeydown=e=>{if(e.key==='Enter')go(graph.nodes[el('query').value.trim()]?.id||el('node').options[0]?.value)};
+el('node').onchange=()=>go(el('node').value);el('back').onclick=()=>go(historyStack.pop(),false);
+window.onresize=draw;init();document.fonts.ready.then(draw)
+</script></html>

@@ -1,7 +1,7 @@
 import unittest
 import torch
 
-from model_trace.virtual import VirtualGroup
+from model_trace.virtual import VirtualGroup, DataGroup
 from model_trace.runtime import Parallel
 
 
@@ -15,6 +15,22 @@ class VirtualTest(unittest.TestCase):
             g.reduce_scatter(x)
         with self.assertRaises(ValueError):
             g.all_to_all(x, [1, 0], [0, 0])
+
+    def test_direct_dp_metadata_sum(self):
+        from unittest.mock import patch
+        import torch.distributed as dist
+        dp = DataGroup(4, 2)
+        info = torch.zeros(2, 4, dtype=torch.int32)
+        info[:, 2] = torch.tensor([1, 512])
+        with patch.object(dist, "all_reduce") as original:
+            with dp.cpu_collectives():
+                dist.all_reduce(info, group=dp.cpu_group)
+                self.assertEqual(info.tolist(), [[1]*4, [512]*4])
+                with self.assertRaises(NotImplementedError):
+                    dist.all_reduce(info, group=dp.cpu_group, async_op=True)
+                dist.all_reduce(info, group=None)
+                original.assert_called_once()
+            self.assertIs(dist.all_reduce, original)
 
     def test_ep64(self):
         p = Parallel(dp=64, ep=64, rank=3)

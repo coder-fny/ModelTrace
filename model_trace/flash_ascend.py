@@ -6,6 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import torch
+
+from model_trace.bundled import DSV41_SHAPE
 from torch import nn
 
 from model_trace.dispatch import DispatchRecorder
@@ -182,7 +184,7 @@ def main():
         parser.error("C2 publication requires an odd decode position in 1..2047")
     if any(not 1 <= n <= 64 for n in args.tokens):
         parser.error("Expected batch sizes from 1 to 64")
-    cfg = Path(__file__).resolve().parents[1] / "demo-dsv41/shape.json"
+    cfg = DSV41_SHAPE
     args.parallel = Parallel(dp=64, ep=64)
     replay(args, json.loads(cfg.read_text())["text_config"], args.tokens)
 

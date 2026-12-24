@@ -7,6 +7,7 @@ from unittest.mock import patch
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 
+from model_trace.bundled import QWEN_DEMO
 from model_trace.capture import capture_forward
 from model_trace.timeline import write_trace
 from model_trace.routing import routing
@@ -14,8 +15,6 @@ from model_trace.report import analyze, render
 import torch
 from model_trace.execution import execution_graph
 from torch._subclasses.fake_tensor import FakeTensorMode
-
-HERE = Path(__file__).resolve().parents[1]
 
 
 # Meta-only operators have no numerical fallback.
@@ -205,7 +204,7 @@ def run(args):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--model", type=Path, default=HERE/"demo")
+    p.add_argument("--model", type=Path, default=QWEN_DEMO)
     p.add_argument("--ep", nargs="+", type=int, default=[8, 64])
     p.add_argument("--rank", type=int, default=0)
     p.add_argument("--tokens", nargs="+", type=int, default=[4, 64])

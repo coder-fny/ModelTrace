@@ -11,3 +11,15 @@ git diff --check
 - 修改自动适配时，覆盖成功、拒绝、重放和上下文退出后的行为。
 - tests/fixtures 保存历史回归样例。部分诊断已移除机器路径和堆栈。更新时记录模型、运行参数、框架版本及预期变化。
 - 新报告放在 outputs/。提交前检查差异，避免包含权重、环境文件、本机路径和原始诊断日志。
+
+## 本地验证
+
+```bash
+python -m pip install -e '.[test]'
+python -m unittest discover -s tests -v
+python -m examples.capture
+```
+
+修改资源或打包配置时，运行 `python -m pip install build` 和 `python -m build`，在仓库以外的新环境中安装生成的 wheel，执行 `model-trace demo --output demo`。CI 同时检查离线示例与 CPU 测试，设备功能请额外说明硬件、软件栈、请求形状和模拟范围。
+
+提交 Issue 或 PR 前请清理真实启动参数中的敏感路径、网络地址、模型数据及访问凭据。控制张量、调用栈和 Profiling 可能含业务数据，优先使用最小合成样例。

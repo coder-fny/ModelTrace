@@ -20,11 +20,20 @@ class TestNativePhase(unittest.TestCase):
 
             def run(args):
                 args.output.mkdir()
-                (args.output / "trace_view.json").write_text("{}")
+                (args.output / "trace_streams.json").write_text('"single"')
+                (args.output / "trace_view.json").write_text('"combined"')
+                (args.output / "trace_compact.json").write_text('"compact"')
 
             with patch("sys.argv", cmd), patch("model_trace.runner.run", side_effect=run) as worker:
                 main()
+            worker.assert_called_once()
+            self.assertEqual(json.loads((root/"out.json").read_text()),
+                             "compact" if "--compact" in options else "single" if "--streams" in options else "combined")
             return worker.call_args.args[0].scenario
+
+    def test_compact_is_opt_in(self):
+        self.invoke("--compact")
+        self.invoke("--streams")
 
     def test_prefill(self):
         run = self.invoke("--phase", "prefill", "--prompt-len", "32")
@@ -40,6 +49,16 @@ class TestNativePhase(unittest.TestCase):
     def test_disallow_mixed_request(self):
         with patch("sys.stderr"), self.assertRaises(SystemExit):
             self.invoke("--phase", "prefill", "--context", "31")
+
+    def test_prefill_sparse_metadata_keeps_request_units(self):
+        node = dict(id=0, op="_C_ascend.npu_sparse_flash_mla.default", layer="Layer 2",
+                    inputs=[dict(tensor=dict(shape=s)) for s in
+                            ([512, 64, 512], [3969, 128, 1, 512], [4, 32], [5], [4], [64], [1024])],
+                    kwargs={"ori_block_table": {"edge": 2}, "cu_seqlens_q": {"edge": 3},
+                            "seqused_ori_kv": {"edge": 4}}, output=None)
+        shapes = propagate([node], 4, 6, query_len=128)[0]["inputs"]
+        self.assertEqual(shapes, [["128B", 64, 512], [3969, 128, 1, 512],
+                                  ["B", 32], ["B+1"], ["B"], [64], [1024]])
 
     def test_token_projection(self):
         node = dict(id=0, op="aten.mm.default", layer="Layer 0",

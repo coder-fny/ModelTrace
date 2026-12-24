@@ -33,9 +33,10 @@ class Parallel:
     def scenario(self, n, context, experts=0, topk=0, *, native=False):
         if n <= 0 or context < 0:
             raise ValueError("Invalid decode dimensions")
-        if not experts and self.ep != 1:
+        # Native callers validate MoE support after vLLM resolves the model.
+        if not native and not experts and self.ep != 1:
             raise ValueError("EP requires an expert adapter")
-        if self.sp > 1 and (not experts or n % self.sp):
+        if self.sp > 1 and ((not native and not experts) or n % self.sp):
             raise ValueError("MoE SP requires a local batch divisible by sp")
         result = dict(**asdict(self), tokens=n, global_batch=n*self.dp, context=context,
                       shard_tokens=n // self.sp)

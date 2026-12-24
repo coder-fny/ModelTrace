@@ -1,6 +1,7 @@
 """Shape-only collectives for symmetric replicas on one device."""
 from dataclasses import dataclass
 import weakref
+from unittest.mock import patch
 from contextlib import contextmanager, ExitStack
 
 
@@ -60,28 +61,29 @@ class VirtualGroup:
     _reduce_scatter_out_place = reduce_scatter
 
 
+class RegisteredGroup(VirtualGroup):
+    device_communicator = None  # Route in-place collectives through the coordinator.
+    # Keep simulated collectives visible as calls in the execution graph.
+    def all_reduce(self, x):
+        import torch
+        return torch.ops.vllm.all_reduce(x, self.unique_name)
+
+    def all_gather(self, x, dim=-1):
+        import torch
+        return torch.ops.vllm.all_gather(x, dim, self.world_size, self.unique_name)
+
+    def reduce_scatter(self, x, dim=-1):
+        import torch
+        return torch.ops.vllm.reduce_scatter(x, dim, self.world_size, self.unique_name)
+
 @contextmanager
 def tensor_parallel(cfg, parallel):
     """After physical worker init, expose a logical TP group to native layers."""
-    from unittest.mock import patch
     from vllm.distributed import parallel_state as ps
 
     if parallel.tp == 1:
         yield
         return
-    import torch
-
-    class RegisteredGroup(VirtualGroup):
-        device_communicator = None  # Route in-place collectives through the coordinator.
-        # Keep simulated collectives visible as calls in the execution graph.
-        def all_reduce(self, x):
-            return torch.ops.vllm.all_reduce(x, self.unique_name)
-
-        def all_gather(self, x, dim=-1):
-            return torch.ops.vllm.all_gather(x, dim, self.world_size, self.unique_name)
-
-        def reduce_scatter(self, x, dim=-1):
-            return torch.ops.vllm.reduce_scatter(x, dim, self.world_size, self.unique_name)
 
     group = RegisteredGroup(parallel.tp, parallel.tp_rank)
     with ExitStack() as stack:
@@ -116,8 +118,29 @@ class PipelineGroup(VirtualGroup):
         return ps.get_world_group().make_sibling_device_group(**kwargs)
 
 
-class DataGroup(VirtualGroup):
+class DataGroup(RegisteredGroup):
+    unique_name = "model_trace_dp"
     dead_dp_ranks = ()
+
+    @property
+    def cpu_group(self):
+        return self
+
+    @contextmanager
+    def cpu_collectives(self):
+        """Route direct torch.distributed reductions of rank-indexed CPU metadata."""
+        import torch.distributed as dist
+        original = dist.all_reduce
+
+        def reduce(tensor, op=dist.ReduceOp.SUM, group=None, async_op=False, **kwargs):
+            if group is not self:
+                return original(tensor, op=op, group=group, async_op=async_op, **kwargs)
+            if async_op or op != dist.ReduceOp.SUM or kwargs or tensor.device.type != "cpu":
+                raise NotImplementedError("Only synchronous CPU DP scheduling sums are supported")
+            self.cpu_all_reduce_(tensor)
+
+        with patch.object(dist, "all_reduce", reduce):
+            yield
 
     def cpu_all_reduce_(self, tensor):
         if tensor.shape[-1] != self.world_size:
@@ -133,13 +156,12 @@ def expert_groups(cfg, parallel):
             raise ValueError("Native MoE SP requires expert parallelism")
         yield
         return
-    from unittest.mock import patch
     from vllm.distributed import parallel_state as ps
     from types import SimpleNamespace
-    from vllm_ascend import ascend_forward_context as asc
     from vllm_ascend.distributed import parallel_state as aps
 
-    class ExpertGroup(VirtualGroup):
+    class ExpertGroup(RegisteredGroup):
+        unique_name = "model_trace_ep"
         # Unused hardware collectives need a registration handle at construction.
         device_communicator = SimpleNamespace(all2all_manager=SimpleNamespace(support_fault_tolerance=False))
         device_group = ps.get_world_group().device_group
@@ -148,14 +170,21 @@ def expert_groups(cfg, parallel):
     with ExitStack() as stack:
         stack.enter_context(patch.object(pc, "data_parallel_size", parallel.dp))
         stack.enter_context(patch.object(pc, "data_parallel_rank", parallel.rank))
-        stack.enter_context(patch.object(ps, "_DP", DataGroup(parallel.dp, parallel.rank)))
+        dp = DataGroup(parallel.dp, parallel.rank)
+        stack.enter_context(patch.object(ps, "_DP", dp))
+        stack.enter_context(dp.cpu_collectives())
         if parallel.ep > 1:
             group = ExpertGroup(parallel.ep, parallel.rank * parallel.tp + parallel.tp_rank)
             stack.enter_context(patch.object(ps, "_EP", group))
+            if (cfg.additional_config or {}).get("enable_deepgemm_pod_w4a4"):
+                ExpertGroup.cpu_group = ps.get_world_group().cpu_group
+                stack.enter_context(patch.object(ps, "_ENGRAM_DP", group))
             stack.enter_context(patch.object(aps, "_MC2", group))
-            # A single device cannot launch a multi-rank fused HCCL transport.
-            stack.enter_context(patch.object(asc, "select_moe_comm_method",
-                                             lambda *a, **kw: asc.MoECommType.ALLGATHER))
+        for virtual in ([dp, group] if parallel.ep > 1 else [dp]):
+            if virtual.unique_name in ps._groups:
+                raise RuntimeError(f"Group already registered: {virtual.unique_name}")
+            ps._groups[virtual.unique_name] = weakref.ref(virtual)
+            stack.callback(ps._groups.pop, virtual.unique_name)
         if bool(pc.use_sequence_parallel_moe) != (parallel.sp > 1):
             raise RuntimeError("Requested SP does not match native parallel configuration")
         yield
@@ -164,7 +193,6 @@ def expert_groups(cfg, parallel):
 @contextmanager
 def initialize_worker(worker, cfg, parallel):
     """Keep HCCL single-rank while constructing the native runner with logical groups."""
-    from unittest.mock import patch
     exchanges = []
 
     import torch.distributed as dist

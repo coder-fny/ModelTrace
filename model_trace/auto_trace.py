@@ -124,7 +124,21 @@ def export(args, data, issues):
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    if sys.argv[1:2] == ["demo"]:
+        from model_trace.dsv41_ep import main as demo
+        return demo(sys.argv[2:])
+    if sys.argv[1:2] == ["run"]:
+        from model_trace.pipeline import main as run
+        return run(sys.argv[2:])
+    parser = argparse.ArgumentParser(
+        prog="model-trace",
+        description="ModelTrace | Explore inference operators, shapes and dependencies.",
+        usage="%(prog)s {demo,run} ...  |  %(prog)s --model MODEL --output OUTPUT [options]",
+        epilog="model-trace demo --help  •  offline shape explorer (no PyTorch required)\n"
+               "model-trace run --help   •  Ascend Prefill / Decode and device verification\n"
+               "model-trace --model ...  •  static CPU analysis with vLLM (options above)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--tokens", "--batch-size", type=int, nargs="+", default=[4])

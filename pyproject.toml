@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "model-trace"
 version = "0.1.0"
-description = "Offline vLLM decode graph and static timeline analysis"
+description = "Trace PyTorch and vLLM inference, inspect Ascend kernels, and export operator dependency graphs"
 requires-python = ">=3.10"
 readme = "README.md"
 
@@ -13,10 +13,17 @@ readme = "README.md"
 model-trace = "model_trace.auto_trace:main"
 
 [tool.setuptools]
-packages = ["model_trace"]
+packages = ["model_trace", "model_trace.qwen_demo", "model_trace.dsv41_demo"]
+include-package-data = false
+
+[tool.setuptools.package-dir]
+"model_trace.qwen_demo" = "demo"
+"model_trace.dsv41_demo" = "demo-dsv41"
 
 [project.optional-dependencies]
-test = ["torch>=2.14", "numpy"]
+test = ["torch>=2.4", "numpy"]
 
 [tool.setuptools.package-data]
-model_trace = ["trace_view.html", "dsv41_ep.html"]
+"model_trace.qwen_demo" = ["config.json"]
+"model_trace.dsv41_demo" = ["shape.json"]
+model_trace = ["trace_view.html", "dsv41_ep.html", "dataflow.html", "flow_timeline.html", "linked.html"]

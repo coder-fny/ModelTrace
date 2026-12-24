@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3600" height="2600" viewBox="0 0 1800 1300"><title>模型执行捕获、单算子回放与性能预测架构</title>
+<rect x="0" y="0" width="1800" height="1300" rx="0" fill="white" stroke="none" stroke-width="1.8" />
+<text x="40" y="63" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="44" font-weight="700" fill="#102e56" text-anchor="start">模型执行捕获、单算子回放与性能预测</text>
+<text x="42" y="109" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="500" fill="#3c5672" text-anchor="start">DSV4.1 Flash   /   单张 Ascend A2   /   TP 1 · DP 64 · 逻辑 EP 64   /   Rank 3 · BS 4   /   BF16 占位权重 · Eager</text>
+<rect x="1165" y="37" width="33" height="22" rx="5" fill="#dceeff" stroke="#205fa6" stroke-width="1.8" />
+<text x="1209" y="56" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#205fa6" text-anchor="start">配置与采集</text>
+<rect x="1328" y="37" width="33" height="22" rx="5" fill="#d8f5e7" stroke="#126953" stroke-width="1.8" />
+<text x="1372" y="56" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#126953" text-anchor="start">原生执行</text>
+<rect x="1472" y="37" width="33" height="22" rx="5" fill="#fff1c6" stroke="#955a06" stroke-width="1.8" />
+<text x="1516" y="56" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#955a06" text-anchor="start">通信模拟</text>
+<rect x="1620" y="37" width="33" height="22" rx="5" fill="#f2efff" stroke="#594593" stroke-width="1.8" stroke-dasharray="8 6"/>
+<text x="1664" y="56" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="600" fill="#594593" text-anchor="start">规划中</text>
+<rect x="40" y="146" width="528" height="82" rx="13" fill="#205fa6" stroke="none" stroke-width="1.8" />
+<text x="62" y="199" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="34" font-weight="700" fill="white" text-anchor="start">ModelTrace</text>
+<text x="545" y="197" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="500" fill="white" text-anchor="end">单卡采集</text>
+<path d="M304 228 V245" fill="none" stroke="#205fa6" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M304 252 l-12 -7 v14 z" transform="rotate(90 304 252)" fill="#205fa6"/>
+<rect x="40" y="253" width="528" height="116" rx="12" fill="#eaf4ff" stroke="#83aed9" stroke-width="1.8" />
+<text x="304" y="288" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#205fa6" text-anchor="middle">解析启动配置</text>
+<text x="304" y="323" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">vLLM 原生解析器读取 vllm serve 命令</text>
+<text x="304" y="350" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">也可提供 config.json 和并行配置</text>
+<path d="M304 369 V386" fill="none" stroke="#205fa6" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M304 393 l-12 -7 v14 z" transform="rotate(90 304 393)" fill="#205fa6"/>
+<rect x="40" y="394" width="528" height="116" rx="12" fill="#eaf4ff" stroke="#83aed9" stroke-width="1.8" />
+<text x="304" y="429" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#205fa6" text-anchor="middle">初始化模型与逻辑进程组</text>
+<text x="304" y="464" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">EngineArgs → NPUWorker → NPUModelRunner</text>
+<text x="304" y="491" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">原生 KV Cache 分配 · 本地专家 18–23</text>
+<path d="M304 510 V527" fill="none" stroke="#126953" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M304 534 l-12 -7 v14 z" transform="rotate(90 304 534)" fill="#126953"/>
+<rect x="40" y="535" width="528" height="116" rx="12" fill="#e4f8ee" stroke="#64b597" stroke-width="1.8" />
+<text x="304" y="570" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#126953" text-anchor="middle">执行 40 层原生 Forward</text>
+<text x="304" y="605" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">SchedulerOutput → MetadataBuilder → Forward</text>
+<text x="304" y="632" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">稀疏 Attention · Indexer · Compressor · MoE</text>
+<path d="M304 651 V668" fill="none" stroke="#955a06" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M304 675 l-12 -7 v14 z" transform="rotate(90 304 675)" fill="#955a06"/>
+<rect x="40" y="676" width="528" height="116" rx="12" fill="#fff2cb" stroke="#da9b34" stroke-width="1.8" />
+<text x="304" y="711" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#955a06" text-anchor="middle">沿用原生通信策略，模拟跨卡交换</text>
+<text x="304" y="746" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">Prefill 走 AllGather 与 ReduceScatter</text>
+<text x="304" y="773" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">Decode 走 MC2 Dispatch 与 Combine</text>
+<path d="M304 792 V809" fill="none" stroke="#205fa6" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M304 816 l-12 -7 v14 z" transform="rotate(90 304 816)" fill="#205fa6"/>
+<rect x="40" y="817" width="528" height="116" rx="12" fill="#eaf4ff" stroke="#83aed9" stroke-width="1.8" />
+<text x="304" y="852" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#205fa6" text-anchor="middle">同一次前向采集三类信息</text>
+<text x="304" y="887" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">模块范围与 Python 栈 · 调用参数与控制张量</text>
+<text x="304" y="914" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">Profiler 设备任务 · Dispatch ID 与 Flow ID</text>
+<path d="M304 933 V950" fill="none" stroke="#205fa6" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M304 957 l-12 -7 v14 z" transform="rotate(90 304 957)" fill="#205fa6"/>
+<rect x="40" y="958" width="528" height="116" rx="12" fill="#eaf4ff" stroke="#83aed9" stroke-width="1.8" />
+<text x="304" y="993" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#205fa6" text-anchor="middle">导出执行图与控制值</text>
+<text x="304" y="1028" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">execution_graph.json  +  tensor_values.json</text>
+<text x="304" y="1055" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">trace_view.json 单独用于查看层、模块与算子</text>
+<path d="M568 1016 H602 V311 H629" fill="none" stroke="#205fa6" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M635 311 l-12 -7 v14 z" transform="rotate(0 635 311)" fill="#205fa6"/>
+<g transform="translate(602 662) rotate(-90)">
+<rect x="-121" y="-20" width="242" height="40" rx="20" fill="white" stroke="#205fa6" stroke-width="1.8" />
+<text x="0" y="7" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#205fa6" text-anchor="middle">执行图 + 控制张量</text>
+</g>
+<rect x="636" y="146" width="528" height="82" rx="13" fill="#126953" stroke="none" stroke-width="1.8" />
+<text x="658" y="199" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="34" font-weight="700" fill="white" text-anchor="start">OP-Model</text>
+<text x="1141" y="197" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="500" fill="white" text-anchor="end">用例与回放</text>
+<path d="M900 228 V245" fill="none" stroke="#205fa6" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M900 252 l-12 -7 v14 z" transform="rotate(90 900 252)" fill="#205fa6"/>
+<rect x="636" y="253" width="528" height="116" rx="12" fill="#eaf4ff" stroke="#83aed9" stroke-width="1.8" />
+<text x="900" y="288" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#205fa6" text-anchor="middle">从执行图还原调用</text>
+<text x="900" y="323" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">解析原生 Schema、参数树、返回值与写入目标</text>
+<text x="900" y="350" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">保留模型、阶段、层号和节点来源</text>
+<path d="M900 369 V386" fill="none" stroke="#205fa6" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M900 393 l-12 -7 v14 z" transform="rotate(90 900 393)" fill="#205fa6"/>
+<rect x="636" y="394" width="528" height="116" rx="12" fill="#eaf4ff" stroke="#83aed9" stroke-width="1.8" />
+<text x="900" y="429" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#205fa6" text-anchor="middle">按调用语义去重</text>
+<text x="900" y="464" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">Shape · dtype · stride · 控制值摘要 → case_id</text>
+<text x="900" y="491" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">生成 cases.json，保留每次调用的引用</text>
+<path d="M900 510 V527" fill="none" stroke="#205fa6" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M900 534 l-12 -7 v14 z" transform="rotate(90 900 534)" fill="#205fa6"/>
+<rect x="636" y="535" width="528" height="116" rx="12" fill="#eaf4ff" stroke="#83aed9" stroke-width="1.8" />
+<text x="900" y="570" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#205fa6" text-anchor="middle">重建输入张量</text>
+<text x="900" y="605" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">按字节恢复共享存储、偏移与不同 dtype 的视图</text>
+<text x="900" y="632" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">载入分组、索引、块表与序列长度 · 合成权重</text>
+<path d="M900 651 V668" fill="none" stroke="#126953" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M900 675 l-12 -7 v14 z" transform="rotate(90 900 675)" fill="#126953"/>
+<rect x="636" y="676" width="528" height="116" rx="12" fill="#e4f8ee" stroke="#64b597" stroke-width="1.8" />
+<text x="900" y="711" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#126953" text-anchor="middle">独立调用原生算子</text>
+<text x="900" y="746" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">按 overload 执行 torch.ops 并同步 NPU</text>
+<text x="900" y="773" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">检查输出数量、Shape、dtype 和写入目标规格</text>
+<path d="M900 792 V809" fill="none" stroke="#126953" stroke-width="2.5" stroke-linejoin="round" />
+<path d="M900 816 l-12 -7 v14 z" transform="rotate(90 900 816)" fill="#126953"/>
+<rect x="636" y="817" width="528" height="116" rx="12" fill="#e4f8ee" stroke="#64b597" stroke-width="1.8" />
+<text x="900" y="852" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#126953" text-anchor="middle">核对设备任务覆盖情况</text>
+<text x="900" y="887" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">replay.json 记录执行结果 · coverage.json 关联原图</text>
+<text x="900" y="914" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">模拟通信及无 Dispatch ID 的任务单独统计</text>
+<path d="M900 933 V950" fill="none" stroke="#594593" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<path d="M900 957 l-12 -7 v14 z" transform="rotate(90 900 957)" fill="#594593"/>
+<rect x="636" y="958" width="528" height="116" rx="12" fill="#f6f4ff" stroke="#9a89cb" stroke-width="1.8" stroke-dasharray="8 6"/>
+<text x="900" y="993" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#594593" text-anchor="middle">补测缺失的设备耗时</text>
+<text x="900" y="1028" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">按用例与软硬件环境复用样本 · 预热与重复计时</text>
+<text x="900" y="1055" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">单算子样本入库 · 整网 Profiling 单独核对</text>
+<path d="M1164 1016 H1198 V311 H1225" fill="none" stroke="#594593" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<path d="M1231 311 l-12 -7 v14 z" transform="rotate(0 1231 311)" fill="#594593"/>
+<g transform="translate(1198 662) rotate(-90)">
+<rect x="-121" y="-20" width="242" height="40" rx="20" fill="white" stroke="#594593" stroke-width="1.8" stroke-dasharray="8 6"/>
+<text x="0" y="7" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="600" fill="#594593" text-anchor="middle">执行图 + 性能样本</text>
+</g>
+<rect x="1232" y="146" width="528" height="82" rx="13" fill="#594593" stroke="none" stroke-width="1.8" />
+<text x="1254" y="199" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="34" font-weight="700" fill="white" text-anchor="start">Model-Perf</text>
+<text x="1737" y="197" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="500" fill="white" text-anchor="end">性能预测 · 规划</text>
+<path d="M1496 228 V245" fill="none" stroke="#594593" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<path d="M1496 252 l-12 -7 v14 z" transform="rotate(90 1496 252)" fill="#594593"/>
+<rect x="1232" y="253" width="528" height="116" rx="12" fill="#f6f4ff" stroke="#9a89cb" stroke-width="1.8" stroke-dasharray="8 6"/>
+<text x="1496" y="288" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#594593" text-anchor="middle">输入候选部署方案</text>
+<text x="1496" y="323" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">基准执行图 + 新 BS、序列长度与并行配置</text>
+<text x="1496" y="350" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">TP · DP · EP · PP · CP · SP</text>
+<path d="M1496 369 V386" fill="none" stroke="#594593" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<path d="M1496 393 l-12 -7 v14 z" transform="rotate(90 1496 393)" fill="#594593"/>
+<rect x="1232" y="394" width="528" height="116" rx="12" fill="#f6f4ff" stroke="#9a89cb" stroke-width="1.8" stroke-dasharray="8 6"/>
+<text x="1496" y="429" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#594593" text-anchor="middle">按规则推导局部 Shape</text>
+<text x="1496" y="464" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">传播切分轴、KV 分片、专家分组和 Padding</text>
+<text x="1496" y="491" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">同时推导通信组及收发数据量</text>
+<path d="M1496 510 V527" fill="none" stroke="#594593" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<path d="M1496 534 l-12 -7 v14 z" transform="rotate(90 1496 534)" fill="#594593"/>
+<rect x="1232" y="535" width="528" height="116" rx="12" fill="#f6f4ff" stroke="#9a89cb" stroke-width="1.8" stroke-dasharray="8 6"/>
+<text x="1496" y="570" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#594593" text-anchor="middle">检查执行路径能否复用</text>
+<text x="1496" y="605" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">路径不变且规则完备 → 生成新规格并查库</text>
+<text x="1496" y="632" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">路由、融合或通信路径不确定 → 重新采集</text>
+<path d="M1496 651 V668" fill="none" stroke="#594593" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<path d="M1496 675 l-12 -7 v14 z" transform="rotate(90 1496 675)" fill="#594593"/>
+<rect x="1232" y="676" width="528" height="116" rx="12" fill="#f6f4ff" stroke="#9a89cb" stroke-width="1.8" stroke-dasharray="8 6"/>
+<text x="1496" y="711" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#594593" text-anchor="middle">匹配计算与通信成本</text>
+<text x="1496" y="746" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">计算用例查实测库 · 缺项交给 OP-Model 补测</text>
+<text x="1496" y="773" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">通信成本来自目标拓扑的多卡实测或校准模型</text>
+<path d="M1496 792 V809" fill="none" stroke="#594593" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<path d="M1496 816 l-12 -7 v14 z" transform="rotate(90 1496 816)" fill="#594593"/>
+<rect x="1232" y="817" width="528" height="116" rx="12" fill="#f6f4ff" stroke="#9a89cb" stroke-width="1.8" stroke-dasharray="8 6"/>
+<text x="1496" y="852" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#594593" text-anchor="middle">分析关键路径</text>
+<text x="1496" y="887" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">结合张量依赖、Stream、并发与资源竞争</text>
+<text x="1496" y="914" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">估算流水线空闲时间和计算通信重叠</text>
+<path d="M1496 933 V950" fill="none" stroke="#594593" stroke-width="2.5" stroke-linejoin="round" stroke-dasharray="7 6"/>
+<path d="M1496 957 l-12 -7 v14 z" transform="rotate(90 1496 957)" fill="#594593"/>
+<rect x="1232" y="958" width="528" height="116" rx="12" fill="#f6f4ff" stroke="#9a89cb" stroke-width="1.8" stroke-dasharray="8 6"/>
+<text x="1496" y="993" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="24" font-weight="650" fill="#594593" text-anchor="middle">预测并校准整网性能</text>
+<text x="1496" y="1028" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#102e56" text-anchor="middle">首 Token 时延 TTFT · TPOT · 吞吐量</text>
+<text x="1496" y="1055" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="middle">用整网实测校准误差，再比较候选方案</text>
+<rect x="40" y="1101" width="1720" height="164" rx="14" fill="#f3f7fc" stroke="#cbdaeb" stroke-width="1.8" />
+<text x="65" y="1144" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="26" font-weight="650" fill="#102e56" text-anchor="start">A2 独立回放验证</text>
+<text x="65" y="1186" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="21" font-weight="600" fill="#126953" text-anchor="start">设备计算用例全部通过</text>
+<text x="65" y="1223" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="19" font-weight="400" fill="#3c5672" text-anchor="start">仅验证执行和输出规格</text>
+<text x="510" y="1142" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="550" fill="#3c5672" text-anchor="middle">采集场景</text>
+<text x="510" y="1190" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="600" fill="#102e56" text-anchor="middle">Prefill · 128 tokens</text>
+<text x="510" y="1233" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="600" fill="#102e56" text-anchor="middle">Decode · 129 + 1</text>
+<text x="765" y="1142" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="550" fill="#3c5672" text-anchor="middle">全图用例</text>
+<text x="765" y="1190" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="600" fill="#102e56" text-anchor="middle">738</text>
+<text x="765" y="1233" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="600" fill="#102e56" text-anchor="middle">697</text>
+<text x="975" y="1142" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="550" fill="#3c5672" text-anchor="middle">独立执行通过</text>
+<text x="975" y="1190" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="600" fill="#102e56" text-anchor="middle">450</text>
+<text x="975" y="1233" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="600" fill="#102e56" text-anchor="middle">411</text>
+<text x="1198" y="1142" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="550" fill="#3c5672" text-anchor="middle">其中设备计算用例</text>
+<text x="1198" y="1190" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="600" fill="#126953" text-anchor="middle">390 / 390</text>
+<text x="1198" y="1233" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="600" fill="#126953" text-anchor="middle">372 / 372</text>
+<text x="1435" y="1142" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="550" fill="#3c5672" text-anchor="middle">模拟通信格数</text>
+<text x="1435" y="1190" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="600" fill="#102e56" text-anchor="middle">122</text>
+<text x="1435" y="1233" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="600" fill="#102e56" text-anchor="middle">80</text>
+<text x="1645" y="1142" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="20" font-weight="550" fill="#3c5672" text-anchor="middle">未关联设备格数</text>
+<text x="1645" y="1190" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="600" fill="#102e56" text-anchor="middle">37</text>
+<text x="1645" y="1233" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="22" font-weight="600" fill="#102e56" text-anchor="middle">36</text>
+<path d="M375 1160 H1732" fill="none" stroke="#d9e4f1" stroke-width="2.5" stroke-linejoin="round" />
+</svg>

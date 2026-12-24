@@ -1,26 +1,40 @@
-name: Offline tests
+name: ModelTrace tests
 on: [push, pull_request]
 permissions:
   contents: read
+
 jobs:
-  offline:
+  distribution:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install build
+      - run: python -m build
+      - run: python -m pip install dist/*.whl
+      - name: Check installed package outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          model-trace --help
+          model-trace run --help
+          model-trace demo --output demo
+          test -s demo/TraceView.html
+          python -c "from model_trace.bundled import DSV41_SHAPE, QWEN_DEMO; assert DSV41_SHAPE.is_file() and (QWEN_DEMO / 'config.json').is_file()"
+      - run: python -m unittest tests.test_auto tests.test_forward tests.test_analysis tests.test_dsv41_ep tests.test_distribution -v
+
+  cpu:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: python -m pip install .
-      - run: model-trace --help
-      - run: python -m unittest tests.test_auto tests.test_forward tests.test_analysis tests.test_dsv41_ep -v
-  capture:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: python -m pip install 'torch>=2.14' --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: python -m pip install '.[test]'
-      - run: python -m unittest tests.test_capture tests.test_runtime tests.test_execution tests.test_adaptation tests.test_ascend -v
+      - run: python -m unittest discover -s tests -v
       - run: python -m examples.capture
