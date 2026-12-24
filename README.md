@@ -121,3 +121,5 @@ python -m model_trace.operators npu/trace_view.json cpu/trace_view.json
 ```
 
 工具按实际轨道中算子首次出现的顺序比较名称、次数、输入输出 Shape、dtype 和上游调用位置。它会展开并发切片，按场景与节点去重，忽略 Ideal 轨道。出现差异时返回 1 并输出首个差异。调用方需自行确认场景相同。匹配仅说明上述字段一致，不能证明数值、底层实现或性能相同。
+
+DSV4.1 Flash 的实验性 CPU Decoder 探针和逐调用核对见 [Ascend CPU 验证说明](docs/cpu-ascend.md)。

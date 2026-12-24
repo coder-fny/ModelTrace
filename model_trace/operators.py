@@ -39,7 +39,7 @@ def cpu_trace(graph):
             if key not in order:
                 continue
             ts = 10*order[key]
-            layer = f"Layer {node['layer']}" if node.get("layer") is not None else "Unassigned"
+            layer = f"Layer {node['layer']}" if node.get("layer") is not None else node.get("scope_label", "Unassigned")
             module = node.get("module") or "Model"
             for tid, cat, name in ((1, "Layer", layer), (2, "Module", module)):
                 if tid not in spans or spans[tid]["name"] != name or spans[tid]["args"]["layer"] != layer:
@@ -56,7 +56,7 @@ def cpu_trace(graph):
     return dict(traceEvents=events, timing="CPU operator order only. No device timing or kernels.")
 
 
-def signatures(trace):
+def operator_rows(trace):
     # A single operator can span several kernel slots and overlap another
     # operator. Count each graph node once in order of first appearance.
     rows = {}
@@ -67,6 +67,11 @@ def signatures(trace):
         for op in args.get("concurrent", [args]):
             case = op.get("case_index", args.get("case_index", e["pid"]))
             rows.setdefault((case, op["graph_node"]), op)
+    return rows
+
+
+def signatures(trace):
+    rows = operator_rows(trace)
     index = {k: i for i, k in enumerate(rows)}
     def tensor(t):
         if isinstance(t, (list, tuple)):
