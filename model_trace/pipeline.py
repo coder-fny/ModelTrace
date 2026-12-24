@@ -52,6 +52,7 @@ def main(argv=None):
     p.add_argument("--verify", action="store_true", help="Fail on stream differences or unlinked kernels")
     p.add_argument("--replay", action="store_true", help="Replay trusted OP-Model cases with synthetic inputs")
     p.add_argument("--separate-runners", action="store_true", help="Cold-start each profile independently")
+    p.add_argument("--capture-timing", action="store_true", help="Use instrumented overlap instead of profiling.json")
     p.add_argument("--op-model-root", type=Path)
     args = p.parse_args(argv)
     if args.device < 0 or not args.serve_file.is_file():
@@ -135,6 +136,14 @@ def main(argv=None):
         failed = args.verify and (check["differences"] or check["unlinked"])
         if args.replay:
             failed = replay(folder, root, stage, report) or failed
+        if not args.capture_timing:
+            if check["differences"]:
+                report["fusion_skipped"] = "Kernel signatures differ across runs"
+                failed = True
+            else:
+                from model_trace.fusion import generate
+                report["concurrency"] = generate(folder, baseline, root / "profiling.json", root)
+                report["timing_source"] = "profiling.json"
         report["status"] = "partial" if failed else "passed"
         if failed:
             raise SystemExit(1)

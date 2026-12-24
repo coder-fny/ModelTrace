@@ -10,14 +10,14 @@ flowchart LR
     B --> C["基线 Profiling"]
     B --> D["带插桩的原生 Forward"]
     C --> E["profiling.json"]
-    D --> F["trace_view.json"]
+    H --> F["trace_view.json"]
     D --> G["execution_graph.json"]
     C --> H["逐流验收"]
     D --> H
     G --> I["OP-Model 可选回放"]
 ```
 
-**如何解读结果**　Trace View 的实际执行流展示本次插桩采集的 Kernel 顺序与重叠，理想数据流按 Operator 张量依赖排列。两者都使用压缩坐标。查看设备耗时请使用原始 Profiling。单卡模拟采用占位权重，跨卡数据交换在本地模拟，无法据此验证多卡通信耗时或模型数值精度。
+**如何解读结果**　`model-trace run` 逐流核对 Kernel 后，实际执行流使用原始 Profiling 的重叠关系和插桩采集的算子信息，理想数据流按 Operator 张量依赖排列。两者都使用压缩坐标。查看设备耗时请使用原始 Profiling。单卡模拟采用占位权重，跨卡数据交换在本地模拟，无法据此验证多卡通信耗时或模型数值精度。
 
 ## 快速开始
 
@@ -33,7 +33,7 @@ model-trace demo --output outputs/demo
 **打开 `outputs/demo/trace_view.json`**。在 MindStudio Insight 的 Timeline 中导入文件，或在 Chrome 中打开 `chrome://tracing`，选择 Load。示例直接解压已采集的 Trace Event JSON，无需 PyTorch、NPU 或模型权重。也可以指定文件名，例如 `model-trace demo --output trace-view.json`。
 
 
-- 展开 **Actual** 查看 Layers、Modules、Operators 和两条 Kernel 轨道。点击算子查看 Shape、调用栈和上下游。
+- 展开 **Actual** 查看 Layers、Modules、Operators 和三条 Kernel 轨道。点击算子查看 Shape、调用栈和上下游。
 - 展开 **Ideal** 查看按数据依赖排列的 Operator。两组按层边界对齐，图中横轴用于展示顺序和并发。真实计时请查看独立的 `profiling.json`。
 
 | 目标 | 入口 | 额外环境 |
@@ -80,6 +80,14 @@ model-trace run --serve-file examples/dsv41-a5-pod.serve \
 | `acceptance.json` | 阶段耗时、调度长度、Kernel 覆盖率和逐流差异 |
 
 `--verify` 对比设备 Kernel 名称、类型、顺序及可见的输入输出 Shape。部分设备任务不提供 Shape。关注未关联任务和缺失字段，详见[验收说明](docs/acceptance.md)。归档请保留完整目录及子目录。
+
+`run` 在回放结束后生成最终视图。`concurrency.json` 记录每条物理流的 Kernel 数、并发峰值和重叠对核对结果。横轴经过压缩，长 Kernel 跨越多个格子以保留并发。逐流签名不一致时保留插桩视图并报告失败。指定 `--capture-timing` 可直接保留插桩视图。原始 `profiling.json`、执行图和供回放用的设备图均不改写。
+
+已有完整采集目录可在 CPU 上重新生成，保留 `acceptance.json` 指向的采集子目录及其同级的 `baseline` 目录。
+
+```bash
+python -m model_trace.fusion outputs/a5-prefill --output outputs/a5-fused
+```
 
 ### 可选的 OP-Model 联调
 

@@ -47,7 +47,7 @@ class PipelineTest(unittest.TestCase):
                 return SimpleNamespace(returncode=0)
             with patch("model_trace.pipeline.subprocess.run", side_effect=invoke), patch(
                     "model_trace.pipeline.device_rows", return_value=[row(1, "a")]):
-                main(["--serve-file", str(serve), "--output", str(root), "--verify", "--separate-runners"])
+                main(["--serve-file", str(serve), "--output", str(root), "--verify", "--separate-runners", "--capture-timing"])
             self.assertEqual((root / "profiling.json").read_bytes(), b'[{"ts":123}]\n')
             self.assertFalse((root / "trace_view.json").is_symlink())
             self.assertEqual((root / "trace_view.json").read_text(), '[{"ts":42}]')
@@ -108,10 +108,14 @@ class PipelineTest(unittest.TestCase):
                     timing_source="capture", nodes=[dict(operator_id="x", stream=1, device=row(1, "a"))])))
                 return SimpleNamespace(returncode=0)
 
-            with patch("model_trace.pipeline.subprocess.run", side_effect=invoke) as proc, patch(
+            with patch("model_trace.fusion.generate", return_value={"kernels": 1}) as fusion, patch(
+                    "model_trace.pipeline.subprocess.run", side_effect=invoke) as proc, patch(
                     "model_trace.pipeline.device_rows", return_value=[row(1, "a")]):
                 main(["--serve-file", str(serve), "--output", str(root), "--verify"])
             proc.assert_called_once()
+            root = root.resolve()
+            fusion.assert_called_once_with(root/"session/discovery", root/"session/baseline", root/"profiling.json", root)
+            self.assertEqual(json.loads((root/"acceptance.json").read_text())["timing_source"], "profiling.json")
             self.assertFalse((root / "trace_view.json").is_symlink())
             self.assertEqual((root / "trace_view.json").read_text(), '[{"ts":17}]')
             self.assertEqual((root / "profiling.json").read_text(), "[]")

@@ -22,7 +22,7 @@ class DistributionTests(unittest.TestCase):
             trace = json.loads(output.read_bytes())
             events = trace["traceEvents"]
             self.assertEqual({e["pid"] for e in events}, {1, 2})
-            self.assertEqual(trace["views"][0]["actual_lanes"], 2)
+            self.assertEqual(trace["views"][0]["actual_lanes"], 3)
             kernels = [e for e in events if e["ph"] == "X" and e["pid"] == 1 and e["tid"] >= 5]
             self.assertEqual(len(kernels), 1205)
             self.assertTrue(any(e["args"].get("python_stack") and e["args"].get("inputs") for e in kernels))
