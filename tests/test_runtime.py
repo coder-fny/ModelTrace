@@ -1,31 +1,20 @@
 import unittest
-import torch
 
 from model_trace.view.chrome import profile
 from model_trace.graph.device_shapes import device_case
-from model_trace.parallel.runtime import Parallel, Pages
+from model_trace.parallel.runtime import Parallel
 
 
 class RuntimeTests(unittest.TestCase):
     def test_parallel(self):
         for ep in (32, 64):
-            s = Parallel(dp=64, ep=ep, rank=35).scenario(4, 129, 256, 8)
-            self.assertEqual(s["global_batch"], 256)
-            self.assertEqual(s["ep_rank"], 35 % ep)
-            self.assertEqual(s["route"]["expert_tokens"], [ep//8]*(256//ep))
+            s = Parallel(dp=ep, ep=ep, rank=ep-1).scenario(4, 129)
+            self.assertEqual(s["global_batch"], 4*ep)
+            self.assertEqual(s["ep_rank"], ep-1)
+            self.assertNotIn("route", s)
         for kw in (dict(tp=0), dict(tp=2, tp_rank=2), dict(dp=3, ep=2), dict(rank=-1)):
             with self.assertRaises(ValueError):
                 Parallel(**kw)
-
-    def test_pages(self):
-        for length in (1, 64, 128, 129, 513):
-            pages = Pages(3, length)
-            table, slots = pages.mapping("cpu")
-            x = pages.allocate(2, 8, device="cpu", dtype=torch.float32)
-            self.assertEqual(table.numel(), x.shape[0])
-            x[slots[:,0], slots[:,1]] = 1
-            self.assertTrue(pages.active(x).eq(1).all())
-            self.assertEqual(int(x.sum()), 48)
 
     def test_chrome(self):
         node = dict(op="npu.npu_grouped_matmul.default",
@@ -73,7 +62,7 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual([roles[i] for i in (2,4,5)], ["Indexer", "Compressor", "Attention"])
 
     def test_scopes_survive_missing_dispatch_and_async_execution(self):
-        from model_trace.trace_view import summarize
+        from model_trace.graph.correlation import summarize
 
         def span(name, ts, dur, tid=1):
             return dict(name=name, ph="X", ts=ts, dur=dur, pid=1, tid=tid)

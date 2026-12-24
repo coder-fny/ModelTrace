@@ -28,7 +28,7 @@ class AlignmentTests(unittest.TestCase):
         call = dict(args=[dict(kind="list", items=[9])], kwargs=dict(device=dict(kind="device", value="npu:0")))
         graph = dict(phase="prefill", query_len=9, runs=[dict(nodes=[
             dict(id="0", op=op, inputs=[], call=call)])])
-        result = audit(graph, make_trace([op], [[]]), {})
+        result = audit(graph, make_trace([op], [[]]))
         self.assertEqual(result["summary"], {"different": 1})
         self.assertEqual(result["rows"][0]["actual"], [[9], "float32"])
 
@@ -36,4 +36,27 @@ class AlignmentTests(unittest.TestCase):
         from model_trace.meta_audit import audit
         op = "triton.test"
         graph = dict(phase="prefill", query_len=8, runs=[dict(nodes=[dict(id="0", op=op, inputs=[])])])
-        self.assertEqual(audit(graph, make_trace([op], [[]]), {})["summary"], {"unsupported": 1})
+        self.assertEqual(audit(graph, make_trace([op], [[]]))["summary"], {"unsupported": 1})
+
+    def test_registered_fake_overload_without_device(self):
+        import torch
+        from model_trace.meta_audit import audit
+        from model_trace.auto_trace import meta_status
+        lib = torch.library.Library("test_meta_overload", "DEF")
+        self.addCleanup(lib._destroy)
+        lib.define("expand.rows(Tensor x, int count) -> Tensor")
+        torch.library.register_fake("test_meta_overload::expand.rows", lambda x, count: x.new_empty((count,)), lib=lib)
+        op = "test_meta_overload.expand.rows"
+        self.assertTrue(meta_status(op))
+        self.assertIsNone(meta_status("test_meta_overload.expand.default"))
+        tensor = dict(tensor=dict(shape=[4], stride=[1], dtype="float32"))
+        trace = make_trace([op], [[]])
+        trace["traceEvents"][0]["args"]["tensor_inputs"] = [tensor]
+        node = dict(id="0", op=op, inputs=[tensor], call=dict(args=[dict(edge=0), 8], kwargs={}))
+        result = audit(dict(runs=[dict(nodes=[node])]), trace)
+        self.assertEqual(result["summary"], {"matched": 1})
+
+    def test_phase_positions(self):
+        from model_trace.trace import inputs
+        self.assertEqual(inputs(3, 7, "prefill")[1].tolist(), [7, 8, 9])
+        self.assertEqual(inputs(3, 7, "decode")[1].tolist(), [7, 7, 7])

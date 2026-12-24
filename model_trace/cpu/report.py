@@ -5,6 +5,8 @@ from math import prod
 
 def analyze(run, hf, itemsize):
     n, length = run["tokens"], run["context"] + 1
+    if run.get("phase") == "prefill":
+        n, length = 1, run["context"] + n
     head_dim = getattr(hf, "head_dim", None) or hf.hidden_size // hf.num_attention_heads
     kv = 2 * hf.num_hidden_layers * n * length * hf.num_key_value_heads * head_dim * itemsize
     mac = 0
@@ -65,7 +67,7 @@ th{{background:#153650;color:white}}summary{{font-weight:bold;cursor:pointer;pad
 .sim{{background:#fff0d8}}small{{color:#00776b;font-weight:bold}}details table{{table-layout:fixed}}
 details th:first-child{{width:4%}}</style>
 <small>MODELTRACE　/　CPU FAKE FORWARD　/　vLLM {escape(data["vllm"])}</small>
-<h1>{escape(data["model"])} · 静态解码分析</h1>
+<h1>{escape(data["model"])} · 静态前向分析</h1>
 <p>Rank {run["rank"]}　·　已有上下文 {run["context"]} tokens　·　每序列追加 1 token　·　仅模型主干</p>
 <table><tr><th>逻辑配置 / 本地输入</th><th>全局 BS</th><th>FX 节点</th><th>矩阵乘 MFLOP</th>
 <th>权重 MiB</th><th>逻辑 KV MiB</th><th>跨卡发送 KiB</th></tr>{''.join(summary)}</table>

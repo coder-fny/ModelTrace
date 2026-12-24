@@ -134,7 +134,7 @@ python -m unittest discover -s tests -v
 
 示例用 FakeTensor 和与 Ascend 路径共用的 DispatchRecorder 捕获带残差连接的 PyTorch 模型，输出 `outputs/tiny/trace_view.json` 和 `outputs/tiny/execution_graph.json`。测试使用小模型和运行时生成的合成数据，无需 NPU。
 
-在已配置 CPU vLLM 的环境中还可以执行静态分析。部分 DSV4.1 FP8 路径依赖额外的 ShapeKernel。使用 `--strict` 禁止自动回退到形状代理，并检查 `coverage.json` 中的实际覆盖范围。
+在 CPU vLLM 环境中，ModelTrace 通过框架解析模型并执行 FakeTensor Forward。初始化或执行失败时，查看 `coverage.json` 中的阻塞阶段。示例配置位于源码仓库的 `examples/`，安装 wheel 后也可以指定自己的模型目录。
 
 ```bash
 HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1 model-trace --model examples/demo-qwen2 --output outputs/cpu
@@ -154,4 +154,4 @@ python -m model_trace.operators npu/trace_view.json cpu/trace_view.json
 
 工具按实际轨道中算子首次出现的顺序比较名称、次数、输入输出 Shape、dtype 和上游调用位置。它会展开并发切片，按场景与节点去重，忽略 Ideal 轨道。出现差异时返回 1 并输出首个差异。调用方需自行确认场景相同。匹配仅说明上述字段一致，不能证明数值、底层实现或性能相同。
 
-DSV4.1 Flash 的实验性 CPU Decoder 探针和逐调用核对见 [Ascend CPU 验证说明](docs/cpu-ascend.md)。
+CPU Prefill、Decode 和逐调用 Meta 核对见 [CPU 验证说明](docs/cpu-ascend.md)。

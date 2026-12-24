@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from model_trace.graph.correlation import load_case, summarize
+from model_trace.graph.correlation import load_case
 from model_trace.graph.device_shapes import device_case, device_trace
 
 

@@ -137,7 +137,7 @@ def capture(args, p):
     if not 1 <= args.tokens <= 64 or args.context < 0:
         p.error("Invalid request dimensions")
     args.model = path.parent
-    args.scenario = args.parallel.scenario(args.scheduled, args.context, native=True)
+    args.scenario = args.parallel.scenario(args.scheduled, args.context)
     args.scenario.update(tokens=args.tokens, global_batch=args.tokens * args.parallel.dp,
                          phase=args.phase, query_len=args.query_len, scheduled_tokens=args.scheduled,
                          enable_force_eplb=args.enable_force_eplb)

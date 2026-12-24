@@ -23,37 +23,10 @@ def diagnostic(stage, error):
     return issue
 
 
-def discover(args, issues):
-    from model_trace.trace import run
-    config = args.model / "config.json"
-    raw = json.loads(config.read_text(encoding="utf-8"))
-    args.requested = raw.get("architectures", [])
-    text = raw.get("text_config", raw)
-    if not 0 <= args.context < text.get("max_position_embeddings", 2**31):
-        raise ValueError("Invalid context")
-    try:
-        return run(args)
-    except Exception as exc:
-        if (args.strict or args.requested != ["DeepseekV41ForCausalLM"]
-                or args.stage not in ("model_init", "ep_adapter")
-                or not hasattr(args, "resolved")):
-            raise
-        issues.append(diagnostic(args.stage, exc))
-    args.stage = "partial_text_proxy"
-    from model_trace.dsv41 import simulate
-    cases = [(n, ep) for n in args.tokens for ep in args.ep]
-    return simulate(config, cases, args.profile_out, args.timing, args.rank, args.context, graph=True)
-
-
 def meta_status(op):
-    import torch
-    # Absence of a Meta kernel does not rule out composite decompositions.
-    try:
-        namespace, name, overload = op.split(".")
-        dispatcher = getattr(getattr(getattr(torch.ops, namespace), name), overload)
-        return dispatcher.has_kernel_for_dispatch_key("Meta")
-    except (ValueError, AttributeError, RuntimeError):
-        return None
+    from model_trace.cpu.registrations import resolve
+    fn = resolve(op)
+    return fn.has_kernel_for_dispatch_key("Meta") if fn is not None else None
 
 
 def export(args, data, issues):
@@ -90,17 +63,16 @@ def export(args, data, issues):
                   captured_fx_calls=total, framework_calls=native, proxy_calls=total-native,
                   framework_share=round(native/total, 4) if total else None,
                   definition="Share of captured FX call_function nodes outside marked proxies. Not device coverage.",
-                  runtime_rules=getattr(args, "runtime_rules", []),
                   blockers=issues)
     save("coverage.json", report)
     if issues:
         save("agent_task.json", dict(
             entry=str(Path(sys.argv[0]).resolve()), python=sys.executable,
-            runtime_rules=report["runtime_rules"], torch=str(torch.__version__),
+            torch=str(torch.__version__),
             max_adapt=args.max_adapt, rules=str(args.rules.resolve()) if args.rules else None,
             model=str(args.model.resolve()), requested=report["requested"],
             resolved=report["resolved"], tokens=args.tokens, context=args.context,
-            ep=args.ep, rank=args.rank, strict=args.strict,
+            ep=args.ep, rank=args.rank, phase=args.phase,
             kind="operator" if issues[-1]["operator"] else "runtime",
             issue=issues[-1], attempts=getattr(getattr(args, "adaptation", None), "history", [])))
     save("unsupported_ops.json", [e for e in issues if e["operator"]])
@@ -141,13 +113,9 @@ def main():
                "model-trace --model ...  •  static CPU analysis with vLLM (options above)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--tokens", "--batch-size", type=int, nargs="+", default=[4])
-    parser.add_argument("--ep", type=int, nargs="+", default=[1])
-    parser.add_argument("--rank", type=int, default=0)
-    parser.add_argument("--context", type=int, default=128)
-    parser.add_argument("--strict", action="store_true", help="Disable partial DSV4.1 fallback")
+    from model_trace.cpu.registrations import add_options
+    add_options(parser)
     parser.add_argument("--rules", type=Path, help="Previously verified rule manifest")
     parser.add_argument("--max-adapt", type=int, default=4, help="Maximum new rules per run (0 disables)")
     args = parser.parse_args()
@@ -160,7 +128,6 @@ def main():
     try:
         from model_trace.cpu.adaptation import Adaptation
         from model_trace import trace
-        import vllm
     except ImportError as exc:
         parser.error(f"Tracing dependencies unavailable: {exc}. See README.md.")
     args.output.mkdir(parents=True, exist_ok=True)
@@ -170,8 +137,7 @@ def main():
     issues = []
     try:
         with Adaptation(args.output, args.max_adapt, args.rules) as args.adaptation:
-            args.stage = "config_read"
-            data = discover(args, issues)
+            data = trace.run(args)
     except Exception as exc:
         issues.append(diagnostic(args.stage, exc))
         export(args, None, issues)

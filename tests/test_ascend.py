@@ -7,7 +7,8 @@ from pathlib import Path
 import torch
 
 from model_trace.recording.dispatch import DispatchRecorder
-from model_trace.trace_view import build, summarize
+from model_trace.trace_view import build
+from model_trace.graph.correlation import summarize
 
 
 class AscendTests(unittest.TestCase):
@@ -109,30 +110,30 @@ class AscendTests(unittest.TestCase):
         self.assertIsNone(symbolic(dict(launch="unknown", inputs=[]), 4))
 
     def test_flash_group_rows_and_hc(self):
-        from model_trace.graph.device_shapes import flash_shapes, project
+        from model_trace.graph.device_shapes import dispatch_shapes, project
         node = dict(op="npu.npu_grouped_matmul.default",
                     inputs=[dict(tensor=dict(shape=s)) for s in
                             ([24, 5120], [6, 5120, 4608], [6])],
                     output=[dict(shape=[24, 4608])])
-        rule = flash_shapes(node, 4)
+        rule = dispatch_shapes(node, 4, 6)
         self.assertEqual(project(rule["inputs"], 64), [[384, 5120], [6, 5120, 4608], [6]])
         self.assertEqual(project(rule["outputs"], 1), [[6, 4608]])
         post = dict(op="_C_ascend.npu_hc_post.default",
                     inputs=[dict(tensor=dict(shape=[1, 4, 4, 5120]))],
                     output=dict(shape=[1, 4, 4, 5120]))
-        self.assertEqual(flash_shapes(post, 4)["outputs"], [[1, "B", 4, 5120]])
+        self.assertEqual(dispatch_shapes(post, 4, 6)["outputs"], [[1, "B", 4, 5120]])
 
     def test_sparse_cache_axes(self):
-        from model_trace.graph.device_shapes import flash_shapes, project
+        from model_trace.graph.device_shapes import dispatch_shapes, project
         def node(op, shapes):
             return dict(op=op, inputs=[dict(tensor=dict(shape=s)) for s in shapes], output=None)
         ring = node("flash_trace.pool.default", [[4,512], [4,512], [5,32,1024], [5,4], [4,512]])
-        rule = flash_shapes(ring, 4)
+        rule = dispatch_shapes(ring, 4, 6)
         self.assertEqual(project(rule["outputs"], 64), [[65,32,1024], [64,512]])
         self.assertEqual(project(rule["inputs"], 1)[3], [5,1])
         mla = node("_C_ascend.npu_sparse_flash_mla.default",
                    [[64,64,512], [128,128,1,512], [64,2], [65], [64], [64], [1024]])
-        self.assertEqual(project(flash_shapes(mla, 64)["inputs"], 4),
+        self.assertEqual(project(dispatch_shapes(mla, 64, 6)["inputs"], 4),
                          [[4,64,512], [8,128,1,512], [4,2], [5], [4], [64], [1024]])
 
     def test_device_only(self):

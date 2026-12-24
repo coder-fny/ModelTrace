@@ -24,8 +24,7 @@ jobs:
           model-trace run --help
           model-trace demo --output demo
           test -s demo/trace_view.json
-          python -c "from model_trace.bundled import DSV41_SHAPE, QWEN_DEMO; assert DSV41_SHAPE.is_file() and (QWEN_DEMO / 'config.json').is_file()"
-      - run: python -m unittest tests.test_forward tests.test_analysis tests.test_dsv41_ep tests.test_distribution -v
+      - run: python -m unittest tests.test_forward tests.test_analysis tests.test_distribution -v
 
   cpu:
     runs-on: ubuntu-latest

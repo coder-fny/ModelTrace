@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock, patch
 
-from model_trace.parallel.pod import provider, transport
+from model_trace.parallel.pod import engram_buffer, provider, transport
 from model_trace.engine.serve import single_device
 
 
@@ -26,6 +26,13 @@ class TestPod(unittest.TestCase):
             single_device(engine, args)
         with self.assertRaises(ValueError), transport(engine, args):
             self.fail()
+
+    def test_implementation_relative_buffer(self):
+        from model_trace.cpu import registrations
+        model = NS(__module__=registrations.__name__)
+        self.assertIsNone(engram_buffer(model))
+        with patch.dict(sys.modules, {"model_trace.cpu.engram.edp_buffer": NS(EngramEpdBuffer=object)}):
+            self.assertIs(engram_buffer(model), object)
 
     def test_local_provider(self):
         pod = MagicMock()
@@ -52,7 +59,7 @@ class TestPod(unittest.TestCase):
                 api.SymmBuffer(group, 384, input_dtype="packed")
 
     def test_direct_kernel_launch(self):
-        from model_trace.trace_view import summarize
+        from model_trace.graph.correlation import summarize
         for name in ("Node@launch", "AscendCL@aclrtLaunchKernelWithHostArgs"):
             events = [
                 dict(ph="X", pid=1, tid=1, ts=1, dur=5, name="MT/0/test"),

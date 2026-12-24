@@ -1,4 +1,4 @@
-"""Logical tensor shapes at the launch boundary of Qwen2 decode kernels."""
+"""Logical tensor shapes at the launch boundary of device kernels."""
 import re
 
 
@@ -66,8 +66,8 @@ def project(shapes, batch):
     return [[resolve(x) for x in shape] for shape in shapes]
 
 
-def flash_shapes(node, batch, topk=6):
-    """Logical dispatch boundary of a Flash device task, including list-valued GMM."""
+def dispatch_shapes(node, batch, topk):
+    """Logical dispatch boundary of a device task, including list-valued GMM."""
     op = node.get("op", "").split(".")
     if len(op) != 3:
         return None
@@ -263,31 +263,16 @@ def device_case(case):
             rule = rules.get(t["parent"])
             if not node:
                 t = dict(t, inputs=[])
-        elif not case.get("flash_replay") and not case.get("flash_ep64") and node:
-            local = flash_shapes(node, case.get("tokens", 1), case.get("topk", 1))
+        elif node:
+            local = dispatch_shapes(node, case.get("tokens", 1), case.get("topk", 1))
             if local is not None:
                 rule = local
-        if (case.get("runner") or case.get("sparse")) and name in ("EVENT WAIT", "EVENT RECORD", "PROFILING_ENABLE", "PROFILING_DISABLE"):
+        if name in ("EVENT WAIT", "EVENT RECORD", "PROFILING_ENABLE", "PROFILING_DISABLE"):
             continue
         label = name.removeprefix("aclnn").split("_")[0] or name
         if "Matmul" in name or "Addmm" in name:
             label = next((k for k in ("qkv", "o_proj", "gate_up", "down")
                           if any(k in w for w in node.get("weights", []))), label)
-        if case.get("flash_replay", case.get("flash_ep64")):
-            rule = flash_shapes(node, case["tokens"])
-            if "Matmul" in name and node.get("weights"):
-                label = node["weights"][0].split(".")[-1]
-        if case.get("sparse") and node:
-            op = node["op"].split(".")[1]
-            label = {"pool": "C2 Pool", "npu_quant_lightning_indexer_v3": "Indexer",
-                     "quantize_query": "Q Quant", "sort_indices": "Idx Sort",
-                     "inplace_partial_rotary_mul": "RoPE", "npu_scatter_nd_update_sk": "KV Write",
-                     "npu_dynamic_quant": "K Quant"}.get(op, label)
-            if op == "npu_sparse_flash_mla":
-                sizes = len(node["inputs"])
-                label = "SWA" if sizes == 7 else "MLA C2" if sizes == 12 else "MLA C1"
-            if label == "weight":
-                label = node["weights"][0].split(".")[-2]
         scope = t.get("scope", {})
         operands = {}
         if "launch_id" in scope and case.get("runner"):
@@ -343,7 +328,7 @@ def device_case(case):
     return dict(model=case.get("model"), native_routing=case.get("native_routing", False),
                 virtual_ep=case.get("virtual_ep", False), parallel=case.get("parallel", {}), device=case.get("device"), tokens=case.get("tokens", 1),
                 context=case.get("context"), dtype=case.get("dtype", "FP16"),
-                flash=case.get("flash_replay", case.get("flash_ep64", False)), sparse=case.get("sparse", False), tasks=tasks)
+                tasks=tasks)
 
 
 def device_trace(case):

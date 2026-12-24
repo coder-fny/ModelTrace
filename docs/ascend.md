@@ -4,14 +4,11 @@
 
 ```bash
 export OMP_NUM_THREADS=1 HF_HUB_OFFLINE=1
-python3 -m model_trace.ascend --model examples/demo-qwen2 --tokens 4 --context 128 --output outputs/a2
+python3 -m model_trace.native --model examples/demo-qwen2 --parallel examples/single.json \
+  --tokens 4 --context 128 --artifacts outputs/a2 --output outputs/a2.json
 ```
 
-将 `outputs/a2/trace_view.json` 导入 MindStudio Insight 或 Chrome Tracing。以下交互功能仅适用于显式导出的旧版 HTML。默认显示 NPU 任务名和出现顺序，所有任务等宽，无时间间隙。点击任务可查看 Shape 公式和多个 Batch 的对照，输入 1 至 64 的整数可更新整张表，支持隐藏拷贝或导出 CSV。首尾 IN 和 OUT 为输入及输出阶段。
-
-`device_trace.json` 供 Perfetto 查看，时间戳为任务序号。原始 `trace.json` 和 `dispatch.json` 仅用于重建和验证，保留原始记录。已有采集可离线运行 `python3 -m model_trace.trace_view outputs/a2 --output TraceView.html`，也可以传入多个目录切换基准。
-
-本功能针对 demo-qwen2 的单步 Decode。逻辑输入取自与设备任务相关联的最内层算子。依据算子语义标记批量轴，权重、头数、头维和位置表保持不变。每条序列占用的 KV 页数由基准采集的块表确定，页数乘以 Batch 得到缓存首维。输出按算子规则推导，未识别的规则显示缺失。保留基准任务顺序，其他批量的拷贝任务和内核选择可能不同。物理内存格式、隐式工作区和耗时不在推导范围内。
+在 MindStudio Insight 或 Chrome Tracing 中打开 `outputs/a2.json`。采集文件保存在 `outputs/a2`，可用于离线重建。
 
 ## 从 vLLM 启动命令采集
 
@@ -113,13 +110,6 @@ DSV4.1 的 Decoder Replay 会用 CPU AllReduce 汇总各 DP rank 的压缩标志
 - 关闭算子捕获钩子、保留 profiler 和相同虚拟通信后，rank 0 的设备任务名称与顺序逐项一致。检查脚本核对两侧历史长度之和、唯一写入位置、每层 LSE 与合并任务，并不验证推理数值。
 
 - 未指定 --artifacts 时只保留最终 JSON。指定后另存执行图与原始采集，供 OP-Model 联调。可用 `python3 -m model_trace.trace_view 目录1 目录2 --output trace_view.json` 离线合并多组采集。设备任务与外层算子可能多对一，无法推导的 Shape 标记为 unresolved。
-
-## 旧版 model_trace.ascend 的验证范围
-
-- 当前仅支持 demo-qwen2 尺寸的两层 Qwen2 文本主干、1 至 64 条序列、每序列解码一个 token。FP16 权重随机初始化，历史 KV 用零填充。无调度、采样、logits、权重加载或真实服务流量。
-- 使用 vLLM Ascend 算子注册、DecodeOnly 元数据、块表和每层独立 KV。预热后清零缓存，捕获第二次真实 Forward。检查输出有限、形状和逐元素一致性，以及各层缓存有非零写入。此检查针对采集前后行为一致性。
-- TorchDispatchMode 记录外层算子。参数按对象及存储追踪，依赖按直接来源和 Schema 声明的写操作保守推断。自定义算子内部和隐式 KV 依赖可能不会出现在依赖列表。记录器持有中间张量，增加显存用量。
-- 原始设备任务按 async_npu 流标记与主机调用关联。主机调用耗时包含记录开销，异步设备任务可以延后启动。单次记录不适合作为稳态性能基准。CPU FakeTensor 入口及其静态时间线保持独立。
 
 ## OP-Model 执行图 v1
 

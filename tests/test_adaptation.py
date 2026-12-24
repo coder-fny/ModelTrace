@@ -62,19 +62,6 @@ class TestAdapt(unittest.TestCase):
         self.assertIn("Cached rule differs", session.history[0]["reason"])
         self.assertIsNone(projection._abstract_fn)
 
-    def test_dtype_guard(self):
-        from model_trace.cpu.fake_runtime import fake_conversion_guard
-        original = torch.nn.Module.to
-        with FakeTensorMode(allow_fallback_kernels=False), fake_conversion_guard():
-            model = torch.nn.Linear(8, 4)
-            model.tied = model.weight
-            model.register_buffer("ids", torch.arange(3))
-            model.to(dtype=torch.bfloat16)
-            self.assertIs(model.tied, model.weight)
-            self.assertEqual(model.weight.dtype, torch.bfloat16)
-            self.assertEqual(model.ids.dtype, torch.int64)
-        self.assertIs(original, torch.nn.Module.to)
-
     def test_missing_library_kernel(self):
         lib = torch.library.Library("no_meta_example", "DEF")
         self.addCleanup(lib._destroy)

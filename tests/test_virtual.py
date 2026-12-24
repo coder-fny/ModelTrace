@@ -34,19 +34,19 @@ class VirtualTest(unittest.TestCase):
 
     def test_ep64(self):
         p = Parallel(dp=64, ep=64, rank=3)
-        native = p.scenario(4, 129, 384, 6, native=True)
+        native = p.scenario(4, 129)
         self.assertEqual(native["ep_rank"], 3)
         self.assertNotIn("route", native)
 
     def test_native_rank_includes_tp(self):
         p = Parallel(tp=2, tp_rank=1, dp=32, ep=64, rank=3)
-        self.assertEqual(p.scenario(4, 129, 256, 8, native=True)["ep_rank"], 7)
+        self.assertEqual(p.scenario(4, 129)["ep_rank"], 7)
         with self.assertRaises(ValueError):
-            Parallel(tp=2, dp=64, ep=64).scenario(4, 129, 256, 8, native=True)
+            Parallel(tp=2, dp=64, ep=64).scenario(4, 129)
 
     def test_rank_wrap_and_sparse_receives(self):
-        p = Parallel(dp=128, ep=64, rank=127)
-        route = p.scenario(1, 128, 384, 6)["route"]
+        from model_trace.parallel.routing import routing
+        route = routing(384, 6, 64, 1, 63)
         self.assertEqual(route["expert_tokens"], [1]*6)
         self.assertEqual(sum(route["receive"]), 6)
 

@@ -21,20 +21,12 @@ packages = [
     "model_trace.graph",
     "model_trace.view",
     "model_trace.cpu",
-    "model_trace.legacy",
-    "model_trace.qwen_demo", "model_trace.dsv41_demo",
 ]
 include-package-data = false
-
-[tool.setuptools.package-dir]
-"model_trace.qwen_demo" = "examples/demo"
-"model_trace.dsv41_demo" = "examples/demo-dsv41"
 
 [project.optional-dependencies]
 test = ["torch>=2.4", "numpy"]
 
 [tool.setuptools.package-data]
-"model_trace.qwen_demo" = ["config.json"]
-"model_trace.dsv41_demo" = ["shape.json"]
 model_trace = ["trace_view.html"]
 "model_trace.view" = ["dataflow.html", "flow_timeline.html", "linked.html"]

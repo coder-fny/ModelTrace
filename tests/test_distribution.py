@@ -6,14 +6,8 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from model_trace.bundled import DSV41_SHAPE, QWEN_DEMO
-
 
 class DistributionTests(unittest.TestCase):
-    def test_bundled_examples(self):
-        self.assertEqual(json.loads(DSV41_SHAPE.read_text())["text_config"]["n_routed_experts"], 384)
-        self.assertEqual(json.loads((QWEN_DEMO / "config.json").read_text())["model_type"], "qwen3_moe")
-
     def test_demo_and_help(self):
         with TemporaryDirectory() as tmp:
             subprocess.run([sys.executable, "-m", "model_trace", "demo", "--output", tmp], check=True)

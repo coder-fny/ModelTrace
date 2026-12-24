@@ -8,7 +8,7 @@ from torch._subclasses.fake_tensor import FakeTensorMode
 
 from model_trace.cpu.capture import capture_forward
 from model_trace.cpu.report import analyze, render
-from model_trace.trace import Experts
+from model_trace.cpu.experts import Experts
 from model_trace.parallel.routing import routing
 
 

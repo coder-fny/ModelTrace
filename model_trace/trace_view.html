@@ -29,7 +29,7 @@ td:first-child{font-weight:bold}tr.active{background:#dff5f1}tbody tr:hover{back
 <div class="note" id="hint"></div></section>
 <section><nav><b id="alltitle"></b><button class="push" id="export">导出 Shape CSV</button></nav>
 <div class="scroll" id="matrix"><table><thead><tr><th>序号</th><th>层</th><th>算子</th><th>输入 Shape</th><th>输出 / 写入 Shape</th></tr></thead><tbody id="rows"></tbody></table></div></section>
-<div class="note">单步 Decode · 输入为关联算子的逻辑张量，输出按算子语义推导。KV 行显示写入的缓存布局。固定 Context，批量变化可能改变内核选择和拷贝次数。图中不展示耗时。</div></main>
+<div class="note">输入为关联算子的逻辑张量，输出按算子语义推导。KV 行显示写入的缓存布局。固定 Context，批量变化可能改变内核选择和拷贝次数。图中不展示耗时。</div></main>
 <script>
 const cases=__TRACE_DATA__,$=id=>document.getElementById(id);
 const labels={qa:'Q A',qb:'Q B',oa:'O A',ob:'O B',gate:'Gate',up:'GMM Up',shared_up:'Shared Up',shared_down:'Shared Down',Embedding:'Embed',RmsNorm:'RMS',qkv:'QKV',InplaceCopy:'Copy',MEMCPY:'Memcpy',_triton_rope:'RoPE',ScatterPaKvCache:'KV 写入',FusedInferAttentionScoreV3:'Attention',o_proj:'O Proj',AddRmsNormBias:'Add RMS',gate_up:'Gate Up',SwiGlu:'SwiGLU',down:'Down'};
@@ -37,14 +37,14 @@ const groups={'矩阵乘':'#365fb0','位置编码':'#b35e2d','注意力 / KV':'#
 Object.assign(groups,{'压缩与索引':'#aa542e'});
 const group=t=>/MLA|SWA|KV Write/.test(t.label)?'注意力 / KV':/Indexer|Idx Sort|Quant|C2 Pool/.test(t.label)?'压缩与索引':t.copy?'数据拷贝':/MatMul|addmm|matmul/i.test(t.name)?'矩阵乘':/rope/i.test(t.name)?'位置编码':/attention|cache/i.test(t.name)?'注意力 / KV':/norm/i.test(t.name)?'归一化':'激活 / 嵌入';
 const add=(p,tag,text,cls='')=>{let v=document.createElement(tag);v.textContent=text;v.className=cls;p.append(v);return v};
-const label=t=>(base.flash&&t.label==="down"?"GMM Down":labels[t.label]||t.label), num=t=>String(t.index+1).padStart(2,'0');
+const label=t=>(labels[t.label]||t.label), num=t=>String(t.index+1).padStart(2,'0');
 function shapes(arr,b){return arr?.length?arr.map(s=>'['+s.map(x=>typeof x==='string'&&b?(x==='B+1'?b+1:Number(x.split('B')[0]||1)*b/Number(x.split('/')[1]||1)):x).join('×')+']').join('  '):'—'}
 function io(t,b){return [shapes(t.rule?.inputs||(b===base.tokens?t.inputs:null),b),shapes(t.rule?.outputs,b)]}
 let base,selected,batch,visible=[];
 function init(i){
- base=cases[i];selected=base.tasks.find(t=>t.label==='MLA C2')||base.tasks.find(t=>/FusedInferAttention/.test(t.name))||base.tasks[0];batch=base.tokens;
-$('title').textContent=base.model+'  /  Decode';$('platform').textContent=base.device+'　·　NPU';
-$('meta').textContent='捕获 Batch '+base.tokens+'　·　Context '+base.context+'　·　'+(base.dtype||'FP16').toUpperCase()+(base.sparse?'　·　原生 Sparse MLA / Indexer / Compressor · 合成历史 KV，模拟 EP64 路由。Shape 对应外层调用。':base.flash?'　·　原生 mHC 与本地专家，跳过稀疏注意力，模拟路由与合并。Shape 对应外层调用。':'　·　单次采集');
+ base=cases[i];selected=base.tasks.find(t=>/FusedInferAttention/.test(t.name))||base.tasks[0];batch=base.tokens;
+$('title').textContent=base.model+'  /  '+(base.parallel.phase||'decode');$('platform').textContent=base.device+'　·　NPU';
+$('meta').textContent='捕获 Batch '+base.tokens+'　·　Context '+base.context+'　·　'+(base.dtype||'FP16').toUpperCase()+'　·　单次采集';
 $('batch').value=batch;
  render()
 }
@@ -53,7 +53,7 @@ function row(p,values,active,click){let r=add(p,'tr','',active?'active':'');for(
 function pick(t){selected=t;render()}
 function change(b){if(!Number.isInteger(b)||b<1||b>64)return;batch=b;$('batch').value=b;render()}
 function render(){
- visible=base.tasks.filter(t=>($('copies').checked||!t.copy)&&(!layerFilter||!layerFilter.value||layerFilter.value===t.layer));
+ visible=base.tasks.filter(t=>($('copies').checked||!t.copy));
  if(!visible.includes(selected))selected=visible[0];
  $('count').textContent=visible.length+' 个设备任务 · '+new Set(visible.map(t=>t.name)).size+' 种';
  $('source').textContent=batch===base.tokens?'采集批量':'Shape 推导';
@@ -86,13 +86,6 @@ $('export').onclick=()=>{
  for(let b=1;b<=64;b++)for(let t of visible)rows.push([b,num(t),t.layer,t.name,...io(t,b),base.tokens]);
  let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\n')],{type:'text/csv'}));a.download='device-shapes-1-64.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
 };
-let layerFilter;
-if(cases[0].sparse){
- layerFilter=add(document.querySelector('nav'),'select');
- add(layerFilter,'option','全部层').value='';
- for(let layer of new Set(cases[0].tasks.map(t=>t.layer)))add(layerFilter,'option',layer).value=layer;
- layerFilter.onchange=render;
-}
 if(cases.length>1){
  const select=add(document.querySelector('header'),'select');select.style.color='#17374a';
  cases.forEach((c,i)=>add(select,'option','Batch '+c.tokens+' / Context '+c.context).value=i);

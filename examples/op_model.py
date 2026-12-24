@@ -7,7 +7,7 @@ from torch.fx.experimental.proxy_tensor import make_fx
 
 from model_trace.cpu.capture import _serialize, capture_forward
 from model_trace.graph.execution import execution_graph
-from model_trace.trace import lib  # Register shape-only grouped_mm.
+from model_trace.cpu.experts import lib  # Register shape-only grouped_mm.
 
 
 class Views(torch.nn.Module):

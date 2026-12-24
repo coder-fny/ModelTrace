@@ -54,9 +54,9 @@ class ParallelTraceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             Parallel(pp=2, pp_rank=2)
         with self.assertRaises(ValueError):
-            Parallel(sp=2, tp=2).scenario(3, 8, 256, 8)
-        load = Parallel(sp=2, tp=2, ep=64, dp=64).scenario(4, 129, 256, 8)
-        self.assertEqual(load["route"]["expert_tokens"], [4] * 4)
+            Parallel(sp=2, tp=2).scenario(3, 8)
+        load = Parallel(sp=2, tp=2, ep=64, dp=32).scenario(4, 129)
+        self.assertEqual(load["shard_tokens"], 2)
 
     def test_exchange(self):
         from model_trace.parallel.virtual import VirtualGroup

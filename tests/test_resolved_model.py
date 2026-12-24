@@ -17,13 +17,11 @@ class ResolvedModelTest(unittest.TestCase):
                                               total_num_kv_heads=8, head_size=128))
 
     def test_native_ep_uses_engine_metadata(self):
-        scenario = self.args.parallel.scenario(4, 129, native=True)
+        scenario = self.args.parallel.scenario(4, 129)
         self.assertEqual(scenario["ep_rank"], 3)
         cfg = resolved_model(self.args, self.model)
         self.assertEqual((cfg.num_experts, cfg.num_experts_per_tok, cfg.num_hidden_layers), (8, 2, 32))
         self.assertEqual((cfg.num_attention_heads, cfg.num_key_value_heads, cfg.head_dim), (32, 8, 128))
-        with self.assertRaises(ValueError):
-            self.args.parallel.scenario(4, 129)
 
     def test_effective_limits(self):
         self.model.max_model_len = 129

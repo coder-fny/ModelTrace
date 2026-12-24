@@ -1,7 +1,6 @@
 """Correlate dispatch, scope and device records from the same run."""
 from decimal import Decimal
 from bisect import bisect_right
-from pathlib import Path
 import json
 
 from model_trace.graph.device_shapes import launch_inputs

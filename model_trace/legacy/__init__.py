@@ -1,1 +1,0 @@
-"""Legacy model-specific helpers."""

@@ -1,6 +1,7 @@
 """Virtual EP8 transport for one A5 running POD prefill."""
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from functools import partial
+from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -8,9 +9,10 @@ from unittest.mock import patch
 def provider(stats, ep, experts, topk, capacity, transfer, *, low_latency):
     import torch
     import deep_gemm_pod as pod
-    if (ep, experts, topk) != (8, 384, 6) or low_latency is not False or transfer is not None:
-        raise ValueError("Expected EP8 Flash prefill without EPLB or KV transfer")
+    if ep != 8 or experts % ep or not 0 < topk <= experts or low_latency is not False or transfer is not None:
+        raise ValueError("Expected evenly sharded EP8 prefill without EPLB or KV transfer")
     local = experts // ep
+    stats["routing"] = f"local_modulo_{local}"
 
     def buffer(group, total, *args, **kwargs):
         if group.size() != 1 or total != experts or kwargs.get("input_dtype") != torch.int8:
@@ -32,6 +34,20 @@ def provider(stats, ep, experts, topk, capacity, transfer, *, low_latency):
                            fp8_fp4_mega_moe=kernel)
 
 
+def engram_buffer(model_cls):
+    """Discover optional EDP support relative to the resolved model implementation."""
+    package = import_module(model_cls.__module__).__package__
+    if not package:
+        return None
+    name = f"{package}.engram.edp_buffer"
+    try:
+        return import_module(name).EngramEpdBuffer
+    except ModuleNotFoundError as exc:
+        if exc.name not in (f"{package}.engram", name):
+            raise
+        return None
+
+
 @contextmanager
 def transport(cfg, args):
     if not (cfg.additional_config or {}).get("enable_deepgemm_pod_w4a4"):
@@ -40,12 +56,14 @@ def transport(cfg, args):
     if args.phase != "prefill" or cfg.load_config.load_format != "dummy":
         raise ValueError("Only dummy prefill supported")
     from vllm_ascend.ops.fused_moe import pod_ep16
-    from vllm_ascend.models.deepseek_v41.engram.edp_buffer import EngramEpdBuffer
+    from vllm.model_executor.model_loader.utils import get_model_architecture
+    model_cls, _ = get_model_architecture(cfg.model_config)
     from vllm.model_executor.model_loader import dummy_loader
     import torch
+    buffer = engram_buffer(model_cls)
     stats = args.scenario["pod"] = dict(
         provider="deep_gemm_pod", mma_type="fp4xfp4", calls=0, physical_ep=1,
-        logical_ep=8, routing="local_modulo_48", engram="dummy_edp",
+        logical_ep=8, routing="pending", engram="dummy_edp" if buffer else "off",
     )
     original = dummy_loader.initialize_single_dummy_weight
 
@@ -57,7 +75,7 @@ def transport(cfg, args):
 
     with (patch.object(pod_ep16, "load_provider", partial(provider, stats)),
           patch.object(dummy_loader, "initialize_single_dummy_weight", initialize),
-          patch.object(EngramEpdBuffer, "__init__", init_engram)):
+          (patch.object(buffer, "__init__", init_engram) if buffer else nullcontext())):
         yield
 
 

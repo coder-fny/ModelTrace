@@ -2,14 +2,13 @@
 from contextlib import ExitStack, contextmanager
 from collections import Counter, defaultdict
 from decimal import Decimal
-import csv
 from pathlib import Path
 from unittest.mock import patch
 import hashlib
 import json
 import shutil
 
-from model_trace.graph.profiler import device_index, device_rows, key, signature
+from model_trace.graph.profiler import device_rows, key, signature
 
 
 @contextmanager

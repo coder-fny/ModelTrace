@@ -59,14 +59,19 @@ def checkpoint(args, phase):
 
 def resolved_model(args, model_config):
     """Validate against the effective vLLM config and project it onto the graph schema."""
-    from types import SimpleNamespace
-
     if args.tokens > model_config.get_vocab_size():
         raise ValueError("Synthetic request IDs exceed the vLLM vocabulary")
     if args.context + args.query_len > model_config.max_model_len:
         raise ValueError("Request exceeds vLLM max_model_len")
     if (args.parallel.ep > 1 or args.parallel.sp > 1) and not model_config.is_moe:
         raise ValueError("Native EP/SP requires a model recognized as MoE by vLLM")
+    return model_dimensions(model_config)
+
+
+def model_dimensions(model_config):
+    """Use vLLM’s normalized text architecture for CPU and device captures."""
+    from types import SimpleNamespace
+
     arch = model_config.model_arch_config
     return SimpleNamespace(
         hidden_size=arch.hidden_size, num_attention_heads=arch.total_num_attention_heads,

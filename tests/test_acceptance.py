@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from model_trace.acceptance import compare, differences, device_rows, trace_inventory
-from model_trace.trace_view import summarize
+from model_trace.graph.correlation import summarize
 
 
 def kernel(name, stream=1):
