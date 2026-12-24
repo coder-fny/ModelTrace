@@ -33,7 +33,7 @@ model-trace demo --output outputs/demo
 **打开 `outputs/demo/trace_view.json`**。在 MindStudio Insight 的 Timeline 中导入文件，或在 Chrome 中打开 `chrome://tracing`，选择 Load。示例直接解压已采集的 Trace Event JSON，无需 PyTorch、NPU 或模型权重。也可以指定文件名，例如 `model-trace demo --output trace-view.json`。
 
 
-- 展开 **Actual** 查看 Layers、Modules、Operators 和三条 Kernel 轨道。点击算子查看 Shape、调用栈和上下游。
+- 展开 **Actual** 查看连续的 Layers 和三组并发轨道。每组由 Modules、Operators 和 Kernel 组成。逻辑轨道按并发峰值分配，物理流编号保留在详情的 `physical_stream`。点击算子查看 Shape、调用栈和上下游。
 - 展开 **Ideal** 查看按数据依赖排列的 Operator。两组按层边界对齐，图中横轴用于展示顺序和并发。真实计时请查看独立的 `profiling.json`。
 
 | 目标 | 入口 | 额外环境 |

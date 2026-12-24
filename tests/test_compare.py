@@ -26,10 +26,10 @@ class ComparisonTests(unittest.TestCase):
         events = result["traceEvents"]
         self.assertEqual([e["id"] for e in events if e["ph"] == "s"], [1, 2, 3, 4])
         self.assertEqual({e["args"]["name"] for e in events if e.get("name") == "thread_name"},
-                         {"Phase", "Layers", "Kernel 1", "Operators 1"})
+                         {"Phase", "Layers", "Modules 1", "Kernel 1", "Operators 1"})
         self.assertNotIn("candidates", result)
         endpoints = {(e["pid"], e["tid"], e["ts"]) for e in events if e["ph"] == "X"}
-        self.assertEqual(len(endpoints), 12)
+        self.assertEqual(len(endpoints), 22)
         self.assertEqual([e["args"]["name"] for e in events if e.get("name") == "process_name"],
                          ["01 实际执行流 · Actual", "02 理想数据流 · Ideal"])
         for pid in (1, 2):

@@ -2,6 +2,7 @@
 from model_trace.chrome import multistream
 from model_trace.dataflow import connect
 from model_trace.ideal import ideal_trace
+from model_trace.lanes import split_tracks
 
 
 def compare(cases):
@@ -32,12 +33,15 @@ def compare(cases):
         for pid in (1, 2):
             result.append(dict(ph="X", pid=pid, tid=1, cat="Phase", ts=offset, dur=duration,
                                name=f"{phase.capitalize()} · {title}", args=dict(phase=phase, case_index=index)))
+        layout, layers = split_tracks(actual["traceEvents"], peak-3)
+        names[1, 2] = "Layers"
+        for i in range(peak-3):
+            for row, label in enumerate(("Modules", "Operators", "Kernel"), 3):
+                names[1, row+i*3] = f"{label} {i+1}"
+        for label in bounds.keys() & layers.keys():
+            bounds[label] = layers[label]
         ids = {}
-        for e in actual["traceEvents"]:
-            if e["ph"] == "M":
-                if e["name"] == "thread_name":
-                    names[1, e["tid"]+1] = e["args"]["name"]
-                continue
+        for e in layout:
             e.update(pid=1, tid=e["tid"]+1, ts=offset + e["ts"]*unit)
             if e["ph"] == "X":
                 e["dur"] *= unit

@@ -68,7 +68,7 @@ def verify(trace, intervals, graph):
     expected = {n["id"]: n for n in graph["nodes"]}
     displayed, lanes = {}, {}
     for e in trace["traceEvents"]:
-        if e["ph"] != "X" or e["pid"] != 1 or e["tid"] < 5:
+        if e["ph"] != "X" or e["pid"] != 1 or e.get("cat") in ("Phase", "Layer", "Module", "Operator"):
             continue
         a = e["args"]
         key = a["device_node"]
