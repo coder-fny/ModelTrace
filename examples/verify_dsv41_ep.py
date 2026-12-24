@@ -4,7 +4,7 @@ from pathlib import Path
 import torch
 import torch_npu
 
-from model_trace.routing import routing
+from model_trace.parallel.routing import routing
 
 H, M = 5120, 2304
 

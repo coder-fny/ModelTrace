@@ -62,7 +62,6 @@ python3 ../op-model/op_model/replay.py "$d" --triton-only --verify-triton
 - OP-Model 校验 TTIR 间接访问集合，重建张量和 CANN 只读映射，再生成新地址表。replay_triton.json 的 relocated_slots 记录重建的地址数量，mapped_bytes 记录逻辑映射大小。同一映射可能跨用例复用。
 - 仅支持已跟踪的静态表和一层间接寻址。设备内动态生成的表、未发布地址的原生分配器、嵌套指针与可写主机映射需要进一步支持。未解析的间接目标会标记缺项或拒绝回放。旧版缺少 TTIR 或重定位信息的用例需重新采集。
 
-
 ### 复合算子展开和设备回放验收
 
 在插件加载前观察 torch.library.Library.impl 注册的 vLLM 和 vLLM Ascend PrivateUse1 Python 实现。执行时重新进入同一 DispatchRecorder，保留内部 dispatcher 调用和 Triton 启动。模拟通信保留原有边界。execution_graph.json 的 composites 记录父级和直接子节点，输入输出仍由实际子调用的张量依赖描述。Trace View 的 composite_path 展示嵌套路径。未经过这个注册入口的 C++ 融合实现保留为原生叶子。无法观察内部调用的范围可能没有子节点。
@@ -76,4 +75,3 @@ python3 -m examples.check_discovery "$d"
 ```
 
 OP-Model 在本地 dispatcher 中解析精确重载并检查采集到的 schema。JIT 入口来自已安装包，验证实现类型、源码和编译产物。CPU 锁页属性和已观测的底层连续张量形状用于恢复传输和切片路径。discovery.json 按原始图调用逐一比较设备 Kernel 名称及次序。其他设备、结构操作、无可关联设备任务和通信代理单独记录。对比只覆盖当前执行路径，不能证明内容数值、设备耗时或其他编译变体一致。
-

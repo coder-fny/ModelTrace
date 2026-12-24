@@ -10,8 +10,8 @@ from types import SimpleNamespace as NS
 import torch
 from torch import nn
 
-from model_trace.ascend_meta import load
-from model_trace.dispatch import DispatchRecorder
+from model_trace.cpu.ascend_meta import load
+from model_trace.recording.dispatch import DispatchRecorder
 from model_trace.operators import cpu_trace
 
 

@@ -7,8 +7,8 @@ import zlib
 
 import torch
 
-from model_trace.dispatch import tensors
-from model_trace.execution import encode, return_tree
+from model_trace.recording.dispatch import tensors
+from model_trace.graph.execution import encode, return_tree
 
 
 def snapshot(value, folder=None):

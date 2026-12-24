@@ -1,25 +1,22 @@
-import json
-from pathlib import Path
 import unittest
 
 from model_trace.operators import compare, cpu_trace, signatures
 
 
 class OperatorTests(unittest.TestCase):
-    def test_saved_graphs(self):
-        for path in (Path(__file__).parent / "fixtures/runs").glob("*/execution_graph.json"):
-            with self.subTest(model=path.parent.name):
-                trace = cpu_trace(json.loads(path.read_bytes()))
-                self.assertTrue(signatures(trace))
-                self.assertFalse(any(e.get("cat") == "Kernel" for e in trace["traceEvents"]))
-                self.assertCountEqual(*[[e["id"] for e in trace["traceEvents"] if e["ph"] == ph]
-                                        for ph in ("s", "f")])
+    def test_synthetic_graph(self):
+        from model_trace.demo import synthetic_case
+        nodes = [dict(n, kind="call_function", origin="synthetic") for n in synthetic_case()["flow_calls"]]
+        trace = cpu_trace(dict(runs=[dict(tokens=4, ep=1, nodes=nodes)]))
+        self.assertEqual(len(signatures(trace)), 6)
+        self.assertFalse(any(e.get("cat") == "Kernel" for e in trace["traceEvents"]))
+        self.assertCountEqual(*[[e["id"] for e in trace["traceEvents"] if e["ph"] == ph]
+                                for ph in ("s", "f")])
 
     def test_actual_only(self):
-        import gzip
-        path = Path(__file__).parents[1] / "model_trace/samples/trace_view.json.gz"
-        trace = json.loads(gzip.decompress(path.read_bytes()))
-        self.assertEqual(len(signatures(trace)), 1037)
+        from model_trace.demo import demo_trace
+        trace = demo_trace()
+        self.assertEqual(len(signatures(trace)), 6)
         trace["traceEvents"] = [e for e in trace["traceEvents"] if e["pid"] == 2]
         self.assertFalse(signatures(trace))
 

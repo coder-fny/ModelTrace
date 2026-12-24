@@ -4,18 +4,20 @@ from pathlib import Path
 import json
 import os
 from unittest.mock import patch
-from model_trace import native, runner
+from model_trace import native
+from model_trace.engine import runner
 
 
 def measure(args, cfg, model, kv_cache, exchanges):
     import torch
-    from model_trace import native_call, trace_view
-    from model_trace.dispatch import DispatchRecorder
+    from model_trace import trace_view
+    from model_trace.recording import native_call
+    from model_trace.recording.dispatch import DispatchRecorder
     from op_model.device_bench import select
     from op_model import npu_cache as cache
     from op_model.replay import verify_launches
     from model_trace.acceptance import baseline_transport
-    from model_trace.communication import MC2Transport
+    from model_trace.parallel.communication import MC2Transport
     root = Path(os.environ["MT_CASES"])
     assert args.phase == "prefill" and args.tokens == 1 and args.scheduled == args.query_len and cfg.load_config.load_format == "dummy"
     cases,status=select(root)

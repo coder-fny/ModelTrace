@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from model_trace.compare import compare
+from model_trace.view.compare import compare
 
 
 class ComparisonTests(unittest.TestCase):
@@ -20,8 +20,8 @@ class ComparisonTests(unittest.TestCase):
                               for i in (0, 1)],
                             *[dict(ph=ph, tid=1, pid=1, id=1, ts=i*10) for i, ph in enumerate("sf")]])
 
-        with patch("model_trace.compare.multistream", actual), patch("model_trace.compare.connect"), \
-                patch("model_trace.compare.ideal_trace", ideal):
+        with patch("model_trace.view.compare.multistream", actual), patch("model_trace.view.compare.connect"), \
+                patch("model_trace.view.compare.ideal_trace", ideal):
             result = compare([dict(parallel=dict(phase=p)) for p in ("prefill", "decode")])
         events = result["traceEvents"]
         self.assertEqual([e["id"] for e in events if e["ph"] == "s"], [1, 2, 3, 4])
@@ -41,7 +41,7 @@ class ComparisonTests(unittest.TestCase):
                 self.assertIn((e["pid"], e["tid"], e["ts"]), endpoints)
 
     def test_matching_operators_do_not_create_flows(self):
-        from model_trace.linked import match_ids
+        from model_trace.view.linked import match_ids
         events = [dict(pid=pid, ph="X", cat="Operator", name="linear",
                        args=dict(case_index=i, graph_node="op1"))
                   for i in (1, 2) for pid in (1, 2)]
@@ -52,7 +52,7 @@ class ComparisonTests(unittest.TestCase):
                          [["1/op1", "1/op2"], ["1/op1"], ["2/op1"], ["2/op1"]])
 
     def test_one_match_line_per_invocation(self):
-        from model_trace.linked import match_lines
+        from model_trace.view.linked import match_lines
         events = []
         for case in (1, 2):
             for pid, ts in [(1, 0), (1, 1), (2, 2)]:

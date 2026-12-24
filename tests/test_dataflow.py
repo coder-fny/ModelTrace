@@ -1,6 +1,6 @@
 import unittest
 
-from model_trace.dataflow import project, connect
+from model_trace.view.dataflow import project, connect
 
 
 def call(key, *inputs, writes=(), reads=None, extra=()):
@@ -39,7 +39,7 @@ class FlowTests(unittest.TestCase):
         self.assertEqual([e["ph"] for e in arrows[:2]], ["s","f"])
 
     def test_lane_spacing_preserves_flow_endpoints(self):
-        from model_trace.dataflow import space_lanes
+        from model_trace.view.dataflow import space_lanes
         events = [dict(pid=pid, tid=tid, ph=ph, name="flow", ts=t)
                   for t, (pid, tid, ph) in enumerate([
                       (1, 4, "s"), (1, 5, "X"), (1, 5, "f"), (2, 4, "X")])]
@@ -53,7 +53,7 @@ class FlowTests(unittest.TestCase):
                          [(1, i) for i in range(5, 9)])
 
     def test_ideal_fork_join(self):
-        from model_trace.ideal import schedule
+        from model_trace.view.ideal import schedule
         parents = dict(a=[], b=["a"], c=["a"], d=["b", "c"], e=["d"])
         step, lane = schedule(parents)
         self.assertEqual(step, dict(a=0, b=1, c=1, d=2, e=3))
@@ -62,6 +62,6 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(lane["d"], lane["e"])
 
     def test_no_false_contiguous_chain(self):
-        from model_trace.ideal import schedule
+        from model_trace.view.ideal import schedule
         _, lane = schedule(dict(a=[], b=[], c=["a"], d=["a"]))
         self.assertNotIn(lane["b"], (lane["c"], lane["d"]))

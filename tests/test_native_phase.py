@@ -5,8 +5,8 @@ import unittest
 from unittest.mock import patch
 
 from model_trace.native import main
-from model_trace.symbols import propagate
-from model_trace.device_shapes import project
+from model_trace.graph.symbols import propagate
+from model_trace.graph.device_shapes import project
 
 
 class TestNativePhase(unittest.TestCase):
@@ -24,7 +24,7 @@ class TestNativePhase(unittest.TestCase):
                 (args.output / "trace_view.json").write_text('"combined"')
                 (args.output / "trace_compact.json").write_text('"compact"')
 
-            with patch("sys.argv", cmd), patch("model_trace.runner.run", side_effect=run) as worker:
+            with patch("sys.argv", cmd), patch("model_trace.engine.runner.run", side_effect=run) as worker:
                 main()
             worker.assert_called_once()
             self.assertEqual(json.loads((root/"out.json").read_text()),

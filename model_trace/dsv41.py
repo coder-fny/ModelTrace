@@ -1,7 +1,7 @@
 """DeepSeek V4.1 Flash: run vLLM text/decoder control flow with shape-only leaves."""
 import argparse
 import json
-from model_trace.timeline import write_trace
+from model_trace.cpu.timeline import write_trace
 from contextlib import ExitStack, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,7 +9,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 import torch
-from model_trace.execution import execution_graph
+from model_trace.graph.execution import execution_graph
 import vllm
 from torch import nn
 from torch._subclasses.fake_tensor import FakeTensorMode

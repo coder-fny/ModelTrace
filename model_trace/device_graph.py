@@ -4,7 +4,7 @@ from decimal import Decimal
 import json
 from pathlib import Path
 
-from model_trace.acceptance import device_rows, signature
+from model_trace.graph.profiler import device_rows, signature
 
 
 def pack(nodes):
@@ -92,7 +92,7 @@ def build_graph(case, baseline=None):
 
 
 def attach(directory, case=None, baseline=None):
-    from model_trace.trace_view import load_case
+    from model_trace.graph.correlation import load_case
     directory = Path(directory)
     graph = build_graph(case or load_case(directory), baseline)
     path = directory / "execution_graph.json"

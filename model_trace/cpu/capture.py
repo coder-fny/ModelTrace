@@ -3,7 +3,7 @@ import torch
 from torch.fx.experimental.proxy_tensor import make_fx
 from torch.utils._pytree import tree_leaves
 
-from model_trace.execution import Identities, module_paths, record_call, storage_of
+from model_trace.graph.execution import Identities, module_paths, record_call, storage_of
 
 
 def _metadata(value):

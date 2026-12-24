@@ -4,12 +4,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import torch
-from model_trace.execution import execution_graph
+from model_trace.graph.execution import execution_graph
 from torch._subclasses.fake_tensor import FakeTensorMode
 
-from model_trace.dispatch import DispatchRecorder
+from model_trace.recording.dispatch import DispatchRecorder
 from model_trace.operators import cpu_trace
-from model_trace.report import analyze
+from model_trace.cpu.report import analyze
 
 
 class TinyBlock(torch.nn.Module):

@@ -1,8 +1,8 @@
 """Capture real Triton launches as effectful graph nodes, without executing them twice."""
 import hashlib
 import torch
-from model_trace.execution import encode, unknown
-from model_trace.triton_ir import analyze
+from model_trace.graph.execution import encode, unknown
+from model_trace.recording.triton_ir import analyze
 
 
 def record(rec, kernel, index, stack, params, options, grid):

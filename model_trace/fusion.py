@@ -5,9 +5,9 @@ from decimal import Decimal
 import json
 from pathlib import Path
 
-from model_trace.compare import compare
+from model_trace.view.compare import compare
 from model_trace.device_graph import build_graph, pack
-from model_trace.trace_view import load_case
+from model_trace.graph.correlation import load_case
 
 
 def raw_intervals(profile, graph):

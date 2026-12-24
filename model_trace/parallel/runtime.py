@@ -1,6 +1,6 @@
 """Logical rank and paged decode layout. Importable without torch or vLLM."""
 from dataclasses import dataclass, asdict
-from model_trace.routing import routing
+from model_trace.parallel.routing import routing
 
 
 @dataclass(frozen=True)

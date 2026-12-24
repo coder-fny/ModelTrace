@@ -67,7 +67,7 @@ def check(folder, baseline=None):
     # The annotated capture can have a different schedule from the uninstrumented baseline.
     # Compare by stream-local ordinal, never by the unsteady order between streams.
     from model_trace.device_graph import build_graph
-    from model_trace.trace_view import load_case
+    from model_trace.graph.correlation import load_case
     case = load_case(folder)
     annotated = build_graph(case)
     assert {n["id"] for n in annotated["nodes"]} == seen

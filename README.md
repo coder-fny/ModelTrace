@@ -55,15 +55,14 @@ python -m pip install .
 model-trace demo --output outputs/demo
 ```
 
-**打开 `outputs/demo/trace_view.json`**。在 MindStudio Insight 的 Timeline 中导入文件，或在 Chrome 中打开 `chrome://tracing`，选择 Load。示例直接解压已采集的 Trace Event JSON，无需 PyTorch、NPU 或模型权重。也可以指定文件名，例如 `model-trace demo --output trace-view.json`。
+在 MindStudio Insight 的 Timeline 或 Chrome 的 `chrome://tracing` 中加载 `outputs/demo/trace_view.json`。示例用六个合成算子演示分支与汇合，无需 PyTorch、NPU 或权重。示例中的并发和时间均为示意。
 
-
-- 展开 **Actual** 查看连续的 Layers 和三组并发轨道。每组由 Modules、Operators 和 Kernel 组成。逻辑轨道按并发峰值分配，物理流编号保留在详情的 `physical_stream`。点击算子查看 Shape、调用栈和上下游。
+- 展开 **Actual** 查看按并发峰值分配的三条逻辑轨道。实机采集时可在详情中查看物理流、Shape 和调用栈。
 - 展开 **Ideal** 查看按数据依赖排列的 Operator。两组按层边界对齐，图中横轴用于展示顺序和并发。真实计时请查看独立的 `profiling.json`。
 
 | 目标 | 入口 | 额外环境 |
 | --- | --- | --- |
-| 导出已采集的 Trace View JSON | `model-trace demo` | 无 |
+| 生成合成示例的 Trace View JSON | `model-trace demo` | 无 |
 | 捕获小型 PyTorch 模型 | `python -m examples.capture` | PyTorch、NumPy |
 | 静态分析本地 Decode 路径 | `model-trace --model …` | 兼容的 CPU vLLM |
 | 采集单次原生 Forward | `python -m model_trace.native` | Ascend 推理环境 |
@@ -133,7 +132,7 @@ python -m examples.capture
 python -m unittest discover -s tests -v
 ```
 
-示例用 FakeTensor 和与 Ascend 路径共用的 DispatchRecorder 捕获带残差连接的 PyTorch 模型，输出 `outputs/tiny/trace_view.json` 和 `outputs/tiny/execution_graph.json`。测试使用小模型和[固定样例](tests/fixtures/runs/)，无需 NPU。
+示例用 FakeTensor 和与 Ascend 路径共用的 DispatchRecorder 捕获带残差连接的 PyTorch 模型，输出 `outputs/tiny/trace_view.json` 和 `outputs/tiny/execution_graph.json`。测试使用小模型和运行时生成的合成数据，无需 NPU。
 
 在已配置 CPU vLLM 的环境中还可以执行静态分析。部分 DSV4.1 FP8 路径依赖额外的 ShapeKernel。使用 `--strict` 禁止自动回退到形状代理，并检查 `coverage.json` 中的实际覆盖范围。
 

@@ -159,6 +159,7 @@ op-model cases outputs/moe/execution_graph.json --version 2 -o outputs/moe/cases
 python3 -m examples.check_runner outputs/moe
 ```
 
+- 首轮在混合缓存的块大小选择处失败。入口现已按原生执行器顺序，在加载模型后调用平台的 update_block_size_for_backend。对具有 non_spec_state_indices_tensor 的循环状态，导出实际状态索引和 Runner 批次中的逻辑序列长度，不构造分页 KV 表。全注意力保留原生分页元数据。
 - 模块发现以重复容器、子模块编号、深度和文本分支为依据。结合类名、模块路径和调用范围推导语义。新模型若含多个同等候选，入口会明确报错。仅验证了当前镜像的原生文本解码，未覆盖任意远程模型实现。
 - 在单卡 worker 初始化后临时注册 TP 和专家 TP 组，以对称副本模拟 AllReduce、AllGather 和 ReduceScatter。TP2 与 EP64 对应 DP32，专家按原生 EP 组分片。此处不模拟真实多机拓扑和通信带宽。进程退出前恢复原生组。
 - 单次采集按张量身份、存储视图、写目标和 Triton 参数传递批量轴，并保留已有算子规则。对融合调用的轴继承属于推断。仅有 Triton 参数时，Details 中的 triton_operands 不区分读写。未知或数据依赖维度可能保留采集值。第二次不同批量仅用于验证，运行时生成图无需两次采集。

@@ -1,24 +1,21 @@
-"""Test the serialized contract, both live and from the checked-in fixture."""
+"""Test the serialized contract, using a generated graph."""
 import json
 import unittest
 from types import SimpleNamespace
-from pathlib import Path
 
 import torch
 
 from examples.op_model import build
-from model_trace.capture import capture_forward
-from model_trace.execution import Identities, encode, execution_graph
-from model_trace.report import render
-
-FIXTURES = Path(__file__).parent / "fixtures/runs"
+from model_trace.cpu.capture import capture_forward
+from model_trace.graph.execution import Identities, encode, execution_graph
+from model_trace.cpu.report import render
 
 
 class ExecutionTests(unittest.TestCase):
     def test_dispatch_releases_intermediates_without_recycling_ids(self):
         import gc
         import weakref
-        from model_trace.dispatch import DispatchRecorder
+        from model_trace.recording.dispatch import DispatchRecorder
 
         recorder = DispatchRecorder(torch.nn.Identity())
         x = torch.ones(8)
@@ -40,10 +37,7 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(w.shape, x.shape)
 
     def test_contract(self):
-        fixture = json.loads((FIXTURES / "op-model/execution_graph.json").read_text())
-        for graph in (fixture, json.loads(json.dumps(build(), allow_nan=False))):
-            with self.subTest(torch=graph["torch"]):
-                self.check_graph(graph)
+        self.check_graph(json.loads(json.dumps(build(), allow_nan=False)))
 
     def check_graph(self, graph):
         self.assertEqual(graph["graph_version"], 1)
@@ -145,6 +139,12 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(graph["runs"][0]["context"], 128)
 
     def test_legacy(self):
-        graph = json.loads((FIXTURES / "qwen-ep/execution_graph.json").read_text())
+        graph = build()
+        graph.pop("graph_version")
+        for index, node in enumerate(graph["runs"][0]["nodes"]):
+            node["index"] = index
+        graph["runs"] = graph["runs"][:1]
+        graph["runs"][0].update(parameter_bytes=0, estimates=dict(
+            matmul_flops=0, logical_kv_bytes=0, remote_activation_send_bytes=0))
         self.assertNotIn("graph_version", graph)
         self.assertIn("aten.mm.default", render(graph))

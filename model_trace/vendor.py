@@ -24,7 +24,7 @@ def observe(rec, args):
         return
     import json
     from torch.utils._python_dispatch import _disable_current_modes
-    from model_trace.native_call import begin, finish
+    from model_trace.recording.native_call import begin, finish
     selected = set(json.loads(plan_file.read_text())) if plan_file else None
     folder = args.output / "native_blobs"
     if not getattr(args, "snapshot_native", False):
@@ -86,7 +86,7 @@ def plan(case):
 if __name__ == "__main__":
     import json
     from pathlib import Path
-    from model_trace.trace_view import load_case
+    from model_trace.graph.correlation import load_case
     folder = Path(sys.argv[1])
     case = load_case(folder)
     selected = plan(case)

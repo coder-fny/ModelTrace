@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import re
 
-from model_trace.triton_ir import analyze
+from model_trace.recording.triton_ir import analyze
 
 
 def check(folder):

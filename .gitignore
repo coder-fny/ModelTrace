@@ -41,3 +41,15 @@ dist/
 .profiler/
 **/ASCEND_PROFILER_OUTPUT/
 /.venv-*/
+
+# Local captures and generated test artifacts
+/tests/fixtures/
+/model_trace/samples/
+**/trace_view.json
+**/profiling.json
+**/execution_graph.json
+**/device_graph.json
+**/dispatch.json
+**/kernel_details.csv
+**/tensor_values.json
+*.json.gz

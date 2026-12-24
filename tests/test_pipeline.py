@@ -54,7 +54,7 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(json.loads((root / "acceptance.json").read_text())["status"], "passed")
 
     def test_shared_runner(self):
-        from model_trace.runner import capture_series
+        from model_trace.engine.runner import capture_series
         from time import perf_counter
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -75,10 +75,10 @@ class PipelineTest(unittest.TestCase):
                 exchanges.append(1)
                 steps.append((step.audit, step.discover_native, bool(step.native_plan), step.finished_requests))
 
-            with patch("model_trace.runner.capture", side_effect=forward), patch(
-                    "model_trace.trace_view.load_case", return_value={}), patch(
+            with patch("model_trace.engine.runner.capture", side_effect=forward), patch(
+                    "model_trace.graph.correlation.load_case", return_value={}), patch(
                     "model_trace.vendor.plan", return_value={"ops.fn": ["kernel"]}), patch(
-                    "model_trace.runner.stage_requests", return_value={"staging-0"}) as stage:
+                    "model_trace.engine.runner.stage_requests", return_value={"staging-0"}) as stage:
                 capture_series(args, None, runner, cache, [])
             stage.assert_called_once()
             self.assertEqual(stage.call_args.args[-1], {"discovery-0"})

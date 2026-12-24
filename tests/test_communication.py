@@ -2,8 +2,8 @@ import unittest
 
 import torch
 
-from model_trace.chrome import profile
-from model_trace.communication import MC2Transport, annotate
+from model_trace.view.chrome import profile
+from model_trace.parallel.communication import MC2Transport, annotate
 
 
 class CommunicationTest(unittest.TestCase):

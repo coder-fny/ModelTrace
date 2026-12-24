@@ -8,6 +8,8 @@ from contextvars import ContextVar
 from functools import wraps
 from unittest.mock import patch
 
+from model_trace.engine.scheduler import schedule_batch
+
 _active_recorder = ContextVar("active_recorder", default=None)
 
 
@@ -26,7 +28,7 @@ def observe_registrations(args):
 
     def register(lib, op_name, fn, *a, **kw):
         key = kw.get("dispatch_key", a[0] if a else "")
-        from model_trace.communication import COLLECTIVES
+        from model_trace.parallel.communication import COLLECTIVES
         name = str(op_name).removeprefix(lib.ns + "::")
         op = f"{lib.ns}.{name}" + ("" if "." in name else ".default")
         if (lib.ns in ("vllm", "vllm_ascend") and (key or lib.dispatch_key) == "PrivateUse1"
@@ -75,7 +77,7 @@ def resolved_model(args, model_config):
 
 
 def run(args):
-    from model_trace.serve import engine_from_directory
+    from model_trace.engine.serve import engine_from_directory
     from vllm.config import set_current_vllm_config
     from vllm_ascend.worker.worker import NPUWorker
     from vllm.v1.core.kv_cache_planning import get_global_kv_cache_groups, get_kv_cache_configs
@@ -91,13 +93,13 @@ def run(args):
         args.resolved_model = resolved_model(args, cfg.model_config)
         print("vLLM model config", vars(args.resolved_model), flush=True)
         from contextlib import nullcontext
-        from model_trace.relocation import track
+        from model_trace.recording.relocation import track
         with set_current_vllm_config(cfg), (nullcontext() if args.audit == "off" else track()) as allocations:
             args.allocations = allocations
             worker = NPUWorker(vllm_config=cfg, local_rank=0, rank=0,
                 distributed_init_method=(path/"store").as_uri(), is_driver_worker=True)
-            from model_trace.virtual import initialize_worker
-            from model_trace.pod import transport
+            from model_trace.parallel.virtual import initialize_worker
+            from model_trace.parallel.pod import transport
             with initialize_worker(worker, cfg, args.parallel) as exchanges, transport(cfg,args):
                 checkpoint(args, "imports_and_worker")
                 worker.load_model()
@@ -131,7 +133,7 @@ def capture_series(args, cfg, runner, cache, exchanges):
     import gc
     import os
     from copy import copy
-    from model_trace.trace_view import load_case
+    from model_trace.graph.correlation import load_case
     from model_trace.vendor import plan
 
     checkpoint(args, "initialize_cache")
@@ -212,7 +214,7 @@ def triton_scopes(rec, launches, launch_stacks):
         if kw.get("warmup"):
             return original(kernel, *a, **kw)
         import inspect
-        from model_trace.triton_graph import finish, record
+        from model_trace.recording.triton_graph import finish, record
         from torch.utils._python_dispatch import _disable_current_modes
         fn = kernel.fn
         path = f"{fn.__module__}.{fn.__name__}"
@@ -251,12 +253,12 @@ def triton_scopes(rec, launches, launch_stacks):
 def capture(args, cfg, runner, cache, delegates, exchanges):
     import torch
     import torch_npu
-    from model_trace.dispatch import DispatchRecorder
-    from model_trace.execution import execution_graph
+    from model_trace.recording.dispatch import DispatchRecorder
+    from model_trace.graph.execution import execution_graph
     from model_trace.trace_view import build
 
     model = runner.get_model()
-    from model_trace.discovery import discover_layers, module_roles_by_type
+    from model_trace.engine.discovery import discover_layers, module_roles_by_type
     layer_path, layers = discover_layers(model, args.resolved_model.num_hidden_layers)
     from vllm.distributed.parallel_state import get_pp_group
     from vllm.distributed.utils import get_pp_indices
@@ -276,7 +278,7 @@ def capture(args, cfg, runner, cache, delegates, exchanges):
     def remember_metadata(module, inputs, kwargs):
         if torch.compiler.is_compiling():
             return
-        from model_trace.dispatch import tensors
+        from model_trace.recording.dispatch import tensors
         for t in tensors((inputs, kwargs)):
             if t.is_floating_point() and t.ndim == 2 and t.shape[0] == args.scheduled:
                 batch_inputs[rec.ids.metadata(t, [])["tensor_id"]] = 0
@@ -297,7 +299,7 @@ def capture(args, cfg, runner, cache, delegates, exchanges):
             resources.update(current)
 
 
-    from model_trace.communication import MC2, MC2Transport, annotate
+    from model_trace.parallel.communication import MC2, MC2Transport, annotate
     transport = MC2Transport(args.parallel.ep, args.scenario["ep_rank"], args.enable_force_eplb)
 
     composites = []
@@ -344,7 +346,7 @@ def capture(args, cfg, runner, cache, delegates, exchanges):
     rec.allocations = args.allocations
     rec.capture_stacks = True
     if getattr(args, "capture_controls", False):
-        from model_trace.controls import ControlCapture
+        from model_trace.recording.controls import ControlCapture
         rec.controls = ControlCapture()
     module_roles = module_roles_by_type(model)
     builders = sorted({type(b).__name__ for groups in runner.attn_groups
@@ -513,40 +515,3 @@ def capture(args, cfg, runner, cache, delegates, exchanges):
     checkpoint(args, "export")
     (args.output / "timing.json").write_text(json.dumps(args.times, indent=2))
     print("Seconds", args.times)
-
-
-def schedule_batch(cfg, cache, args):
-    from vllm import SamplingParams
-    from vllm.v1.request import Request
-    from vllm.v1.core.kv_cache_manager import KVCacheManager
-    from vllm.v1.core.kv_cache_utils import generate_scheduler_kv_cache_config, resolve_kv_cache_block_sizes
-    from vllm.v1.core.single_type_kv_cache_manager import register_all_kvcache_specs
-    from vllm.v1.core.sched.output import NewRequestData, SchedulerOutput
-
-    register_all_kvcache_specs(cfg)
-    scheduler_cache = generate_scheduler_kv_cache_config([cache])
-    sizes = resolve_kv_cache_block_sizes(scheduler_cache, cfg)
-    caching = cfg.cache_config.enable_prefix_caching
-    hasher = None
-    if caching:
-        from vllm.utils.hashing import get_hash_fn_by_name
-        from vllm.v1.core.kv_cache_utils import init_none_hash, get_request_block_hasher
-        hash_fn = get_hash_fn_by_name(cfg.cache_config.prefix_caching_hash_algo)
-        init_none_hash(hash_fn)
-        hasher = get_request_block_hasher(sizes[1], hash_fn, cfg.num_hash_lookahead_tokens)
-    manager = KVCacheManager(scheduler_cache, cfg.model_config.max_model_len,
-                             *sizes, enable_caching=caching, dcp_world_size=args.parallel.cp)
-    context = args.context
-    step = SchedulerOutput.make_empty()
-    step.finished_req_ids.update(getattr(args, "finished_requests", ()))
-    for i in range(args.tokens):
-        prompt = [i] * (args.query_len if args.phase == "prefill" else max(1, context))
-        req = Request(getattr(args, "request_prefix", "") + str(i), prompt, SamplingParams(max_tokens=1, temperature=0), None, block_hasher=hasher)
-        if manager.allocate_slots(req, context + args.query_len) is None:
-            raise RuntimeError("Insufficient native KV blocks for this scenario")
-        req.num_computed_tokens = context
-        blocks = manager.get_block_ids(req.request_id)
-        step.scheduled_new_reqs.append(NewRequestData.from_request(req, blocks, prompt))
-        step.num_scheduled_tokens[req.request_id] = args.query_len
-    step.total_num_scheduled_tokens = args.scheduled
-    return step

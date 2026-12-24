@@ -12,7 +12,7 @@ python -m unittest tests.test_execution -v
 op-model cases outputs/op-model/execution_graph.json --version 2 -o outputs/op-model/cases.json
 ```
 
-[固定输入图](../tests/fixtures/runs/op-model/execution_graph.json) · [Forward](../examples/op_model.py) · [断言](../tests/test_execution.py)
+[Forward](../examples/op_model.py) · [断言](../tests/test_execution.py)
 
 | 场景 | 输入与操作 | 预期 |
 |---|---|---|
@@ -24,7 +24,6 @@ op-model cases outputs/op-model/execution_graph.json --version 2 -o outputs/op-m
 | 0 | split(2) 后读取第二项，另取 max(dim=1) | 分别为 list、tuple，getitem 索引 1 对应 split 第二项 |
 | 0、3 | 对两个副本执行 foreach 原地加法，另一个 Forward 人为移除 add 的输出元数据 | 前者写入两条边且 returns 为 null，后者 returns 为 unknown，missing 记录路径与原因 |
 | 1、2 | [32,4] 输入与 [4,8,4] 权重的模拟 Grouped MM | GNK 权重，组行数 [8,8,8,8] 和 [32,0,0,0]，各 4 组、总计 32 行 |
-| [历史图](../tests/fixtures/runs/qwen-ep/execution_graph.json) | 原有 4 个 Qwen EP 场景 | 报告可读，340 次调用缺少精确元数据 |
 
 固定样例经 OP-Model v2 生成 25 个用例。两次相同的 clone 合并，4 个 Python getitem 缺少 dispatcher schema，另有 1 个故意缺失返回元数据的调用。这 5 项保留为 needs_metadata。needs_adapter 表示下游仍需提供执行适配。
 

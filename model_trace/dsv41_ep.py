@@ -5,7 +5,7 @@ from pathlib import Path
 
 from model_trace.bundled import DSV41_SHAPE
 
-from model_trace.routing import routing
+from model_trace.parallel.routing import routing
 
 EPS = (8, 16, 32, 64)
 

@@ -116,7 +116,7 @@ def main():
         parser.add_argument("--"+key, type=Path, required=True)
     args = parser.parse_args()
     graph = json.loads(args.graph.read_bytes())
-    from model_trace.ascend_meta import load, wrappers
+    from model_trace.cpu.ascend_meta import load, wrappers
     libraries = load(args.ascend, args.npu, graph["schema_table"])
     result = audit(graph, json.loads(args.reference.read_bytes()), wrappers(args.ascend))
     args.output.parent.mkdir(exist_ok=True, parents=True)

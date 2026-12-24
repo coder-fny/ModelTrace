@@ -2,7 +2,7 @@
 from collections import defaultdict
 from graphlib import TopologicalSorter
 
-from model_trace.dataflow import project
+from model_trace.view.dataflow import project
 
 
 def schedule(parents):
@@ -38,7 +38,7 @@ def schedule(parents):
 
 
 def ideal_trace(cases, by_layer=False):
-    from model_trace.chrome import multistream
+    from model_trace.view.chrome import multistream
 
     events, summaries = [], []
     flow_id = 0

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import torch
 
-from model_trace.dispatch import DispatchRecorder
+from model_trace.recording.dispatch import DispatchRecorder
 from model_trace.trace_view import build, summarize
 
 
@@ -96,7 +96,7 @@ class AscendTests(unittest.TestCase):
             self.assertEqual((path / "custom.html").read_text().count("</script>"), 1)
 
     def test_batch_axis_and_cache(self):
-        from model_trace.device_shapes import project, symbolic
+        from model_trace.graph.device_shapes import project, symbolic
         task = dict(launch="npu::npu_fused_infer_attention_score",
                     inputs=[[4, 4, 64], [8, 128, 128], [8, 128, 128], [4, 2]])
         rule = symbolic(task, 4)
@@ -109,7 +109,7 @@ class AscendTests(unittest.TestCase):
         self.assertIsNone(symbolic(dict(launch="unknown", inputs=[]), 4))
 
     def test_flash_group_rows_and_hc(self):
-        from model_trace.device_shapes import flash_shapes, project
+        from model_trace.graph.device_shapes import flash_shapes, project
         node = dict(op="npu.npu_grouped_matmul.default",
                     inputs=[dict(tensor=dict(shape=s)) for s in
                             ([24, 5120], [6, 5120, 4608], [6])],
@@ -123,7 +123,7 @@ class AscendTests(unittest.TestCase):
         self.assertEqual(flash_shapes(post, 4)["outputs"], [[1, "B", 4, 5120]])
 
     def test_sparse_cache_axes(self):
-        from model_trace.device_shapes import flash_shapes, project
+        from model_trace.graph.device_shapes import flash_shapes, project
         def node(op, shapes):
             return dict(op=op, inputs=[dict(tensor=dict(shape=s)) for s in shapes], output=None)
         ring = node("flash_trace.pool.default", [[4,512], [4,512], [5,32,1024], [5,4], [4,512]])
@@ -136,7 +136,7 @@ class AscendTests(unittest.TestCase):
                          [[4,64,512], [8,128,1,512], [4,2], [5], [4], [64], [1024]])
 
     def test_device_only(self):
-        from model_trace.device_shapes import device_trace
+        from model_trace.graph.device_shapes import device_trace
         trace = device_trace(dict(tokens=4, tasks=[dict(name=name) for name in ("A", "B")]))
         self.assertEqual([(e["ts"], e["dur"], e["cat"]) for e in trace["traceEvents"]
                           if e["ph"] == "X"], [(0, 1, "NPU"), (1, 1, "NPU")])

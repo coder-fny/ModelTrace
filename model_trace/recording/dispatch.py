@@ -4,7 +4,7 @@ import torch
 from torch.utils._python_dispatch import TorchDispatchMode
 from torch.utils._pytree import tree_leaves
 
-from model_trace.execution import (Identities, declaration, encode, return_tree,
+from model_trace.graph.execution import (Identities, declaration, encode, return_tree,
                                    storage_of, unknown)
 
 

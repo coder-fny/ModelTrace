@@ -2,7 +2,7 @@
 from argparse import Namespace
 from pathlib import Path
 
-from model_trace.serve import logical_config, parse_engine
+from model_trace.engine.serve import logical_config, parse_engine
 
 
 def main():

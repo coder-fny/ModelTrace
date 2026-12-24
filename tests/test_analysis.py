@@ -2,9 +2,9 @@
 import unittest
 from types import SimpleNamespace
 
-from model_trace.report import analyze
-from model_trace.routing import routing
-from model_trace.timeline import static_trace
+from model_trace.cpu.report import analyze
+from model_trace.parallel.routing import routing
+from model_trace.cpu.timeline import static_trace
 
 
 class AnalysisTests(unittest.TestCase):

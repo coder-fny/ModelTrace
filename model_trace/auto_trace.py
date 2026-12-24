@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 def diagnostic(stage, error):
-    from model_trace.adaptation import describe, locate
+    from model_trace.cpu.adaptation import describe, locate
     frames = traceback.extract_tb(error.__traceback__)
     source = next((f for f in reversed(frames) if "/vllm/" in f.filename), frames[-1])
     issue = dict(stage=stage, error=type(error).__name__, message=str(error) or source.line,
@@ -136,7 +136,7 @@ def main():
         prog="model-trace",
         description="ModelTrace | Explore inference operators, shapes and dependencies.",
         usage="%(prog)s {demo,run} ...  |  %(prog)s --model MODEL --output OUTPUT [options]",
-        epilog="model-trace demo --help  •  export the A5 profiling-style JSON sample\n"
+        epilog="model-trace demo --help  •  generate a synthetic Trace View example\n"
                "model-trace run --help   •  Ascend Prefill / Decode and device verification\n"
                "model-trace --model ...  •  static CPU analysis with vLLM (options above)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -158,7 +158,7 @@ def main():
     if args.output.exists() and any(args.output.iterdir()):
         parser.error("Choose a new or empty output directory")
     try:
-        from model_trace.adaptation import Adaptation
+        from model_trace.cpu.adaptation import Adaptation
         from model_trace import trace
         import vllm
     except ImportError as exc:

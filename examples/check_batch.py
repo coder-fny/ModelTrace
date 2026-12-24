@@ -3,9 +3,9 @@ import argparse
 from collections import Counter
 from pathlib import Path
 
-from model_trace.device_shapes import project
-from model_trace.symbols import propagate
-from model_trace.trace_view import load_case
+from model_trace.graph.device_shapes import project
+from model_trace.graph.symbols import propagate
+from model_trace.graph.correlation import load_case
 
 
 def check(reference, validation):

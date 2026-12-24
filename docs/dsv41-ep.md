@@ -1,6 +1,6 @@
 # DSV4.1 Flash 单 Rank Decode 模拟
 
-本文记录历史逻辑形状代理的验证方法。查看实际设备采集示例请运行 `model-trace demo --output outputs/demo`，在 MindStudio Insight 或 Chrome Tracing 导入 `outputs/demo/trace_view.json`。
+本文记录历史逻辑形状代理的验证方法。查看合成时间线示例请运行 `model-trace demo --output outputs/demo`，在 MindStudio Insight 或 Chrome Tracing 导入 `outputs/demo/trace_view.json`。
 
 ## 如何看 Shape
 

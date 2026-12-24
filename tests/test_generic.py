@@ -2,8 +2,8 @@ import unittest
 
 from torch import nn
 
-from model_trace.discovery import discover_layers, module_roles_by_type
-from model_trace.symbols import propagate
+from model_trace.engine.discovery import discover_layers, module_roles_by_type
+from model_trace.graph.symbols import propagate
 
 
 class GenericTests(unittest.TestCase):

@@ -1,6 +1,6 @@
 """Ascend DSV4.1 single-token sparse replay. Import after Ascend initialization."""
 from types import SimpleNamespace as NS
-from model_trace.runtime import Pages
+from model_trace.parallel.runtime import Pages
 
 import torch
 from torch import nn

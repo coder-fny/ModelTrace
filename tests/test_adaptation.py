@@ -6,9 +6,9 @@ from pathlib import Path
 
 import torch
 from torch._subclasses.fake_tensor import FakeTensorMode
-from model_trace.capture import capture_forward
+from model_trace.cpu.capture import capture_forward
 
-from model_trace.adaptation import Adaptation, validate
+from model_trace.cpu.adaptation import Adaptation, validate
 
 
 @torch.library.custom_op("mt_test::activation", mutates_args=())
@@ -63,7 +63,7 @@ class TestAdapt(unittest.TestCase):
         self.assertIsNone(projection._abstract_fn)
 
     def test_dtype_guard(self):
-        from model_trace.fake_runtime import fake_conversion_guard
+        from model_trace.cpu.fake_runtime import fake_conversion_guard
         original = torch.nn.Module.to
         with FakeTensorMode(allow_fallback_kernels=False), fake_conversion_guard():
             model = torch.nn.Linear(8, 4)

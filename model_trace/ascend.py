@@ -1,5 +1,5 @@
 """Ascend eager decode for vLLM decoders with standard paged attention."""
-from model_trace.runtime import Pages, Parallel
+from model_trace.parallel.runtime import Pages, Parallel
 from contextlib import nullcontext
 from unittest.mock import patch
 import argparse
@@ -38,7 +38,7 @@ def measure(model, cfg, args):
     import torch
     import torch_npu
     from vllm_ascend.ascend_forward_context import set_ascend_forward_context
-    from model_trace.dispatch import DispatchRecorder
+    from model_trace.recording.dispatch import DispatchRecorder
 
     n = args.tokens
     x = torch.arange(n, dtype=torch.long)
@@ -81,7 +81,7 @@ def measure(model, cfg, args):
             block_size=cfg.cache_config.block_size, block_table=meta.block_tables.cpu().tolist(),
             slot_mapping=meta.slot_mapping.cpu().tolist(), cache_shape=list(attn.kv_cache.shape),
             cache_layout="2,blocks,block_size,kv_heads,head_dim", cache_update="implicit")
-    from model_trace.execution import execution_graph
+    from model_trace.graph.execution import execution_graph
     graph = execution_graph(recorder.schemas, config=hf, capture_method="torch_dispatch",
         runs=[dict(args.scenario, nodes=recorder.graph_nodes)])
     if args.moe:
@@ -134,7 +134,7 @@ def run(args):
             with torch.no_grad(), set_default_torch_dtype(cfg.model_config.dtype), torch.device("npu"):
                 adapter = nullcontext()
                 if args.moe:
-                    from model_trace.experts import qwen_factory
+                    from model_trace.parallel.experts import qwen_factory
                     from vllm.model_executor.models import qwen3_moe
                     adapter = patch.object(qwen3_moe, "FusedMoEFactory", qwen_factory(args.scenario))
                 with adapter:

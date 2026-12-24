@@ -7,8 +7,8 @@ import zlib
 
 import torch
 
-from model_trace.controls import ControlCapture
-from model_trace.dispatch import DispatchRecorder
+from model_trace.recording.controls import ControlCapture
+from model_trace.recording.dispatch import DispatchRecorder
 
 
 class ControlTests(unittest.TestCase):

@@ -1,8 +1,8 @@
 import unittest
 import torch
 
-from model_trace.virtual import VirtualGroup, DataGroup
-from model_trace.runtime import Parallel
+from model_trace.parallel.virtual import VirtualGroup, DataGroup
+from model_trace.parallel.runtime import Parallel
 
 
 class VirtualTest(unittest.TestCase):
@@ -58,7 +58,7 @@ class VirtualTest(unittest.TestCase):
 
 class RunnerShapesTest(unittest.TestCase):
     def test_routing_keeps_group_count_fixed(self):
-        from model_trace.device_shapes import runner_shapes
+        from model_trace.graph.device_shapes import runner_shapes
         node = dict(op="npu.npu_moe_init_routing_v2.default",
                     inputs=[dict(tensor=dict(shape=s)) for s in ([6, 5120], [6, 6])],
                     output=[dict(shape=s) for s in ([36, 5120], [36], [6], [36])])
@@ -67,7 +67,7 @@ class RunnerShapesTest(unittest.TestCase):
         self.assertEqual(rule["outputs"], [["6B", 5120], ["6B"], [6], ["6B"]])
 
     def test_cache_capacity_is_not_batch(self):
-        from model_trace.device_shapes import runner_shapes
+        from model_trace.graph.device_shapes import runner_shapes
         node = dict(op="_C_ascend.npu_sparse_flash_mla.default",
                     inputs=[dict(tensor=dict(shape=s)) for s in
                             ([4, 64, 512], [4096, 128, 1, 512], [4, 4], [5], [64], [1024])],

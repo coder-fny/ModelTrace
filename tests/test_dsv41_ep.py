@@ -1,5 +1,3 @@
-import json
-from pathlib import Path
 import unittest
 
 from model_trace.dsv41_ep import EPS, simulate, validate_graph
@@ -7,9 +5,21 @@ from model_trace.dsv41_ep import EPS, simulate, validate_graph
 
 class EPTests(unittest.TestCase):
     def test_graph(self):
-        path = Path(__file__).parent / "fixtures/runs/dsv41/execution_graph.json"
-        for run in json.loads(path.read_text())["runs"]:
-            self.assertEqual(validate_graph(run), 520)
+        case = simulate(4, 64)
+        def call(op, shape, weight=None):
+            return dict(op=op, output=dict(shape=shape), inputs=[{}, dict(tensor=dict(shape=weight))])
+        mm = lambda width: call("aten.mm.default", [4, width])
+        layer = [mm(1280), mm(32768), call("aten.mm.default", [32, 1024]), mm(5120), mm(384),
+                 call("model_trace.dispatch.default", [24, 5120]),
+                 call("model_trace.grouped_mm.default", [24, 4608], [6, 4608, 5120]),
+                 call("model_trace.swiglu.default", [24, 2304]),
+                 call("model_trace.grouped_mm.default", [24, 5120], [6, 5120, 2304]),
+                 call("model_trace.combine.default", [4, 5120]), mm(4608),
+                 call("model_trace.swiglu.default", [4, 2304]), mm(5120)]
+        run = dict(tokens=4, ep=64, rank=0, route=case["route"], nodes=layer*40)
+        self.assertEqual(validate_graph(run), 520)
+        with self.assertRaises(ValueError):
+            validate_graph(dict(run, nodes=run["nodes"][:-1]))
 
     def test_routes(self):
         for ep in EPS:

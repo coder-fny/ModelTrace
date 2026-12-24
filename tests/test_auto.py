@@ -1,47 +1,28 @@
-"""Validate the six saved CPU discovery examples in runs/."""
+"""Exercise CPU export in a temporary directory without saved user traces."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import json
 import unittest
-from pathlib import Path
+from unittest.mock import patch
 
-ROOT = Path(__file__).parent / "fixtures" / "runs"
-
-
-def read(case, name):
-    return json.loads((ROOT / case / (name + ".json")).read_text(encoding="utf8"))
+from model_trace.auto_trace import export
+from model_trace.demo import synthetic_case
 
 
 class AutoTests(unittest.TestCase):
-    def test_blocked(self):
-        result = read("dsv41-strict", "coverage")
-        self.assertEqual(result["status"], "blocked")
-        self.assertEqual(result["blockers"][0]["stage"], "model_init")
-        self.assertFalse((ROOT/"dsv41-strict"/"trace.json").exists())
-
-    def test_outputs(self):
-        for name in ["llama", "qwen2", "qwen", "qwen-ep", "dsv41"]:
-            with self.subTest(model=name):
-                stats = read(name, "coverage")
-                proxy = name not in ("llama", "qwen2")
-                self.assertEqual(stats["status"], "partial" if proxy else "captured")
-                self.assertEqual(stats["proxy_calls"] > 0, proxy)
-                ops = read(name, "operator_list")
-                self.assertEqual(sum(x["calls"] for x in ops), stats["captured_fx_calls"])
-                self.assertTrue(any(x["direct_meta"] is True for x in ops))
-                graph = read(name, "execution_graph")
-                for run in graph["runs"]:
-                    known = set()
-                    for node in run["nodes"]:
-                        self.assertTrue(set(node["deps"]) <= known)
-                        known.add(node["id"])
-                lifetime = read(name, "tensor_lifecycle")
-                self.assertTrue(all(t["created"] <= t["last_direct_use"] for t in lifetime))
-                events = read(name, "trace")["traceEvents"]
-                self.assertEqual(len({e["pid"] for e in events}), len(graph["runs"]))
-                if name == "dsv41":
-                    self.assertEqual(sum(e["name"].startswith("decoder.layer.") for e in events), 160)
-                if name == "qwen":
-                    self.assertEqual(stats["proxy_calls"], 2)
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_coverage(self):
+        for origin, status in (("cpu_fx", "captured"), ("shape_rule", "partial"), (None, "blocked")):
+            with self.subTest(status=status), TemporaryDirectory() as tmp:
+                folder = Path(tmp)
+                args = SimpleNamespace(output=folder, model=Path("example"))
+                nodes = [dict(n, kind="call_function", origin=origin) for n in synthetic_case()["flow_calls"]]
+                graph = dict(scope="test", adaptation="test", runs=[dict(tokens=4, ep=1, nodes=nodes)])
+                with patch("model_trace.auto_trace.meta_status", return_value=True):
+                    export(args, graph if origin else None, [])
+                read = lambda name: json.loads((folder / (name+".json")).read_text())
+                self.assertEqual(read("coverage")["status"], status)
+                self.assertEqual((folder/"trace_view.json").exists(), bool(origin))
+                self.assertEqual(sum(r["calls"] for r in read("operator_list")), 6 if origin else 0)
+                for row in read("tensor_lifecycle"):
+                    self.assertLessEqual(row["created"], row["last_direct_use"])

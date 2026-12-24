@@ -3,12 +3,12 @@ import unittest
 import torch
 from torch import nn
 
-from model_trace.chrome import dimension
-from model_trace.device_shapes import project, runner_shapes
-from model_trace.discovery import module_roles_by_type
-from model_trace.dispatch import DispatchRecorder
-from model_trace.modules import module_roles
-from model_trace.runtime import Parallel
+from model_trace.view.chrome import dimension
+from model_trace.graph.device_shapes import project, runner_shapes
+from model_trace.engine.discovery import module_roles_by_type
+from model_trace.recording.dispatch import DispatchRecorder
+from model_trace.graph.modules import module_roles
+from model_trace.parallel.runtime import Parallel
 
 
 class ParallelTraceTest(unittest.TestCase):
@@ -59,7 +59,7 @@ class ParallelTraceTest(unittest.TestCase):
         self.assertEqual(load["route"]["expert_tokens"], [4] * 4)
 
     def test_exchange(self):
-        from model_trace.virtual import VirtualGroup
+        from model_trace.parallel.virtual import VirtualGroup
         send = torch.arange(12).reshape(2, 6)
         for rank in range(2):
             output = torch.empty_like(send)

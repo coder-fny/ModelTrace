@@ -1,8 +1,8 @@
 from types import SimpleNamespace
 import unittest
 
-from model_trace.runner import resolved_model
-from model_trace.runtime import Parallel
+from model_trace.engine.runner import resolved_model
+from model_trace.parallel.runtime import Parallel
 
 
 class ResolvedModelTest(unittest.TestCase):

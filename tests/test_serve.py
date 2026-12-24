@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from model_trace.native import main
-from model_trace.serve import split_command
+from model_trace.engine.serve import split_command
 
 
 def engine(model):
@@ -46,8 +46,8 @@ class TestServe(unittest.TestCase):
                 args.output.mkdir()
                 (args.output / "trace_view.json").write_text("{}")
 
-            with patch("sys.argv", argv), patch("model_trace.serve.parse_engine", return_value=parsed) as parser, \
-                    patch("model_trace.runner.run", side_effect=run) as worker:
+            with patch("sys.argv", argv), patch("model_trace.engine.serve.parse_engine", return_value=parsed) as parser, \
+                    patch("model_trace.engine.runner.run", side_effect=run) as worker:
                 main()
             parser.assert_called_once_with(command)
             args = worker.call_args.args[0]

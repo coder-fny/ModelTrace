@@ -6,8 +6,8 @@ import json
 from itertools import zip_longest
 from pathlib import Path
 
-from model_trace.acceptance import device_index, device_rows, signature
-from model_trace.trace_view import load_case
+from model_trace.graph.profiler import device_index, device_rows, signature
+from model_trace.graph.correlation import load_case
 
 
 def align_streams(original, captured):

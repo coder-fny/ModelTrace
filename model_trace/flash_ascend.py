@@ -10,10 +10,10 @@ import torch
 from model_trace.bundled import DSV41_SHAPE
 from torch import nn
 
-from model_trace.dispatch import DispatchRecorder
-from model_trace.execution import execution_graph
-from model_trace.runtime import Parallel
-from model_trace.experts import ExpertReplay
+from model_trace.recording.dispatch import DispatchRecorder
+from model_trace.graph.execution import execution_graph
+from model_trace.parallel.runtime import Parallel
+from model_trace.parallel.experts import ExpertReplay
 
 
 def weight(*shape, dtype=torch.bfloat16):
@@ -80,7 +80,7 @@ def decoder(c, ratio=None):
     if ratio is None:
         layer.self_attn = ProjectionProxy(c)
     else:
-        from model_trace.flash_sparse import SparseAttention
+        from model_trace.legacy.flash_sparse import SparseAttention
         layer.self_attn = SparseAttention(c, ratio)
     h, m = c.hidden_size, c.moe_intermediate_size
     gate = nn.Linear(h, c.n_routed_experts, bias=False, device="npu", dtype=torch.bfloat16)
@@ -113,7 +113,7 @@ def capture(model, c, n, dest, context=128):
     for layer in model.layers:
         layer.mlp.counts = counts
     if model.sparse:
-        from model_trace.flash_sparse import metadata, check_cache, verify, triton_calls
+        from model_trace.legacy.flash_sparse import metadata, check_cache, verify, triton_calls
         plans = {r: metadata(n, context, r) for r in set(c.compress_ratios[:len(model.layers)])}
         for layer in model.layers:
             a = layer.self_attn

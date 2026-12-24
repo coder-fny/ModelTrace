@@ -44,7 +44,7 @@ def _transfer(op, args, before, axis, after, batch):
 
 
 def propagate(nodes, batch, topk, seeds=(), *, tensor_axes=None, launches=(), sp=1, dp=1, query_len=1):
-    from model_trace.device_shapes import runner_shapes
+    from model_trace.graph.device_shapes import runner_shapes
     requests = batch
     batch *= query_len
     symbols = {} if tensor_axes is None else tensor_axes

@@ -1,7 +1,7 @@
 """Chrome Trace Event export. Equal-width device tasks and logical communication calls, aligned layer, module and operator tracks."""
 import json
 from pathlib import Path
-from model_trace.device_shapes import project
+from model_trace.graph.device_shapes import project
 
 
 def native_details(call):
@@ -236,7 +236,7 @@ def multistream(cases):
     """Share three logical tracks above the minimum number of device lanes."""
     from collections import defaultdict
     from model_trace.device_graph import build_graph
-    from model_trace.device_shapes import device_case
+    from model_trace.graph.device_shapes import device_case
 
     events = []
     for pid, raw in enumerate(cases, 1):

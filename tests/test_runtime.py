@@ -1,9 +1,9 @@
 import unittest
 import torch
 
-from model_trace.chrome import profile
-from model_trace.device_shapes import device_case
-from model_trace.runtime import Parallel, Pages
+from model_trace.view.chrome import profile
+from model_trace.graph.device_shapes import device_case
+from model_trace.parallel.runtime import Parallel, Pages
 
 
 class RuntimeTests(unittest.TestCase):
@@ -62,7 +62,7 @@ class RuntimeTests(unittest.TestCase):
                          [(2, 0, 2), (2, 2, 1), (2, 3, 1)])
 
     def test_cache_module(self):
-        from model_trace.modules import module_roles
+        from model_trace.graph.modules import module_roles
         def node(op, *sources, path=""):
             return dict(op=op, module="self_attn"+path, inputs=[dict(source=i) for i in sources])
         write = "_C_ascend.npu_scatter_nd_update_sk.default"

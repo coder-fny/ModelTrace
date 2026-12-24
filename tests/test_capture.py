@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import torch
 from torch._subclasses.fake_tensor import FakeTensorMode
 
-from model_trace.capture import capture_forward
-from model_trace.report import analyze, render
+from model_trace.cpu.capture import capture_forward
+from model_trace.cpu.report import analyze, render
 from model_trace.trace import Experts
-from model_trace.routing import routing
+from model_trace.parallel.routing import routing
 
 
 class Decoder(torch.nn.Module):

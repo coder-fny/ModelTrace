@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from model_trace.acceptance import device_index, signature
+from model_trace.graph.profiler import device_index, signature
 
 
 def compare(folder):
@@ -25,7 +25,7 @@ def compare(folder):
     # A native call may launch other dispatcher operators. Compare the
     # whole recorded entry interval, retaining individual operator ownership.
     if (folder / "dispatch.json").exists() and graph["device_graph"].get("timing_source") == "capture":
-        from model_trace.trace_view import load_case
+        from model_trace.graph.correlation import load_case
         scopes = defaultdict(list)
         for task in load_case(folder)["tasks"]:
             owner = task["scope"].get("MTEntry")

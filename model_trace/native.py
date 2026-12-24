@@ -5,7 +5,7 @@ import os
 import tempfile
 import shutil
 from pathlib import Path
-from model_trace.runtime import Parallel
+from model_trace.parallel.runtime import Parallel
 
 
 def main():
@@ -65,7 +65,7 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         args.output = args.artifacts or Path(temp, "capture")
         # The serve parser imports platform plugins that register composite ops.
-        from model_trace.runner import observe_registrations
+        from model_trace.engine.runner import observe_registrations
         with observe_registrations(args):
             capture(args, p)
         if args.series:
@@ -90,7 +90,7 @@ def capture(args, p):
     else:
         if args.parallel is not None:
             p.error("Serve input already defines parallel settings")
-        from model_trace.serve import parse_engine, logical_config
+        from model_trace.engine.serve import parse_engine, logical_config
         try:
             args.engine = parse_engine(args.serve_file.read_text() if args.serve_file else args.serve_command)
             raw = logical_config(args.engine, args)
@@ -142,12 +142,12 @@ def capture(args, p):
                          phase=args.phase, query_len=args.query_len, scheduled_tokens=args.scheduled,
                          enable_force_eplb=args.enable_force_eplb)
     if args.engine is not None:
-        from model_trace.serve import single_device
+        from model_trace.engine.serve import single_device
         try:
             single_device(args.engine, args)
         except ValueError as exc:
             p.error(str(exc))
-    from model_trace.runner import run
+    from model_trace.engine.runner import run
     run(args)
 
 

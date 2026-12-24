@@ -1,6 +1,6 @@
 import unittest
 
-from model_trace.triton_ir import analyze
+from model_trace.recording.triton_ir import analyze
 
 
 class TritonIRTest(unittest.TestCase):

@@ -5,8 +5,8 @@ import unittest
 
 import torch
 
-from model_trace.dispatch import DispatchRecorder
-from model_trace.native_call import begin, finish
+from model_trace.recording.dispatch import DispatchRecorder
+from model_trace.recording.native_call import begin, finish
 from model_trace.vendor import plan
 
 
@@ -62,7 +62,7 @@ class NativeCallTest(unittest.TestCase):
         from unittest.mock import patch
         recorder = DispatchRecorder(torch.nn.Identity())
         folder = None
-        with patch("model_trace.native_call.snapshot", side_effect=AssertionError):
+        with patch("model_trace.recording.native_call.snapshot", side_effect=AssertionError):
             example(torch.ones(3), target=torch.zeros(3))
         node = recorder.graph_nodes[-1]
         self.assertEqual(node["op_context"]["mutation_tracking"], "unknown")

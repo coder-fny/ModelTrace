@@ -5,13 +5,14 @@ from copy import copy
 from time import perf_counter
 from unittest.mock import patch
 
-from model_trace import native, runner
+from model_trace import native
+from model_trace.engine import runner
 from model_trace.acceptance import baseline_transport
 
 
 def measure(args, cfg, model, cache, delegates, exchanges):
     import torch
-    from model_trace.communication import MC2Transport
+    from model_trace.parallel.communication import MC2Transport
     if args.phase != "prefill" or args.audit != "off" or args.parallel.pp != 1:
         raise ValueError("Single-stage --phase prefill --audit off required")
     transport = MC2Transport(args.parallel.ep, args.scenario["ep_rank"], args.enable_force_eplb)

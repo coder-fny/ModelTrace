@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import torch
-from model_trace.runner import observe_registrations, _active_recorder
+from model_trace.engine.runner import observe_registrations, _active_recorder
 
 
 class CompositeTest(unittest.TestCase):

@@ -1,8 +1,8 @@
 """Measured kernel overlap above layer-aligned ideal operator dependencies."""
-from model_trace.chrome import multistream
-from model_trace.dataflow import connect
-from model_trace.ideal import ideal_trace
-from model_trace.lanes import split_tracks
+from model_trace.view.chrome import multistream
+from model_trace.view.dataflow import connect
+from model_trace.view.ideal import ideal_trace
+from model_trace.view.lanes import split_tracks
 
 
 def compare(cases):

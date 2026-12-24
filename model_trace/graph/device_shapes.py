@@ -244,9 +244,9 @@ def runner_shapes(node, batch, topk, sp=1, dp=1):
 
 
 def device_case(case):
-    from model_trace.modules import module_roles, scoped_role
+    from model_trace.graph.modules import module_roles, scoped_role
     if case.get("runner"):
-        from model_trace.symbols import propagate
+        from model_trace.graph.symbols import propagate
         axes = {}
         rules = propagate(case["nodes"], case["tokens"], case.get("topk", 1),
                           case.get("batch_inputs", ()), tensor_axes=axes, sp=case.get("parallel", {}).get("sp", 1),

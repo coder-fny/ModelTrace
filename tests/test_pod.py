@@ -4,8 +4,8 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock, patch
 
-from model_trace.pod import provider, transport
-from model_trace.serve import single_device
+from model_trace.parallel.pod import provider, transport
+from model_trace.engine.serve import single_device
 
 
 class TestPod(unittest.TestCase):

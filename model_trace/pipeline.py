@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from model_trace.acceptance import device_rows, signature
+from model_trace.graph.profiler import device_rows, signature
 
 
 def read(path):

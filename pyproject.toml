@@ -13,7 +13,17 @@ readme = "README.md"
 model-trace = "model_trace.auto_trace:main"
 
 [tool.setuptools]
-packages = ["model_trace", "model_trace.qwen_demo", "model_trace.dsv41_demo"]
+packages = [
+    "model_trace",
+    "model_trace.engine",
+    "model_trace.parallel",
+    "model_trace.recording",
+    "model_trace.graph",
+    "model_trace.view",
+    "model_trace.cpu",
+    "model_trace.legacy",
+    "model_trace.qwen_demo", "model_trace.dsv41_demo",
+]
 include-package-data = false
 
 [tool.setuptools.package-dir]
@@ -26,4 +36,5 @@ test = ["torch>=2.4", "numpy"]
 [tool.setuptools.package-data]
 "model_trace.qwen_demo" = ["config.json"]
 "model_trace.dsv41_demo" = ["shape.json"]
-model_trace = ["trace_view.html", "samples/trace_view.json.gz", "dataflow.html", "flow_timeline.html", "linked.html"]
+model_trace = ["trace_view.html"]
+"model_trace.view" = ["dataflow.html", "flow_timeline.html", "linked.html"]

@@ -4,7 +4,7 @@ import unittest
 
 import torch
 
-from model_trace.relocation import Allocations, track
+from model_trace.recording.relocation import Allocations, track
 
 
 class AllocationTest(unittest.TestCase):

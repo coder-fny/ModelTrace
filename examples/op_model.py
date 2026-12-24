@@ -5,8 +5,8 @@ from pathlib import Path
 import torch
 from torch.fx.experimental.proxy_tensor import make_fx
 
-from model_trace.capture import _serialize, capture_forward
-from model_trace.execution import execution_graph
+from model_trace.cpu.capture import _serialize, capture_forward
+from model_trace.graph.execution import execution_graph
 from model_trace.trace import lib  # Register shape-only grouped_mm.
 
 

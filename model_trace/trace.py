@@ -8,12 +8,12 @@ from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 
 from model_trace.bundled import QWEN_DEMO
-from model_trace.capture import capture_forward
-from model_trace.timeline import write_trace
-from model_trace.routing import routing
-from model_trace.report import analyze, render
+from model_trace.cpu.capture import capture_forward
+from model_trace.cpu.timeline import write_trace
+from model_trace.parallel.routing import routing
+from model_trace.cpu.report import analyze, render
 import torch
-from model_trace.execution import execution_graph
+from model_trace.graph.execution import execution_graph
 from torch._subclasses.fake_tensor import FakeTensorMode
 
 
@@ -155,7 +155,7 @@ def run(args):
                                                                 lambda **kw: Experts(route, **kw)))
                         with ExitStack() as init:
                             if args.architecture == "DeepseekV41ForCausalLM" and not torch.cuda.is_available():
-                                from model_trace.fake_runtime import dsv41_initialization
+                                from model_trace.cpu.fake_runtime import dsv41_initialization
                                 args.runtime_rules = ["fake_dtype_conversion", "cpu_stream_event", "shape_fp8_linear"]
                                 dsv41_initialization(init)
                             model = model_cls(vllm_config=cfg).eval()
