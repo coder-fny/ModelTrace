@@ -19,7 +19,7 @@
 <text x="1074" y="165" font-size="20" font-weight="600" text-anchor="end">两种配置来源任选其一，采集场景单独指定</text>
 <rect x="40" y="199" width="350" height="74" rx="11" fill="url(#b)" stroke="#18518d" stroke-width="1.8"/>
 <text x="215.0" y="231.0" font-size="22" font-weight="700" text-anchor="middle">vLLM 启动命令</text>
-<text x="215.0" y="258.0" font-size="19" font-weight="600" text-anchor="middle">vllm serve demo-dsv41 …</text>
+<text x="215.0" y="258.0" font-size="19" font-weight="600" text-anchor="middle">vllm serve &lt;model&gt; …</text>
 <rect x="40" y="304" width="350" height="73" rx="11" fill="url(#b)" stroke="#18518d" stroke-width="1.8"/>
 <text x="215.0" y="335.5" font-size="21" font-weight="700" text-anchor="middle">原生 ServeSubcommand</text>
 <text x="215.0" y="362.5" font-size="19" font-weight="600" text-anchor="middle">提取模型路径、并行与引擎参数</text>

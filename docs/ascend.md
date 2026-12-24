@@ -4,7 +4,7 @@
 
 ```bash
 export OMP_NUM_THREADS=1 HF_HUB_OFFLINE=1
-python3 -m model_trace.ascend --model demo-qwen2 --tokens 4 --context 128 --output outputs/a2
+python3 -m model_trace.ascend --model examples/demo-qwen2 --tokens 4 --context 128 --output outputs/a2
 ```
 
 将 `outputs/a2/trace_view.json` 导入 MindStudio Insight 或 Chrome Tracing。以下交互功能仅适用于显式导出的旧版 HTML。默认显示 NPU 任务名和出现顺序，所有任务等宽，无时间间隙。点击任务可查看 Shape 公式和多个 Batch 的对照，输入 1 至 64 的整数可更新整张表，支持隐藏拷贝或导出 CSV。首尾 IN 和 OUT 为输入及输出阶段。
@@ -19,7 +19,7 @@ python3 -m model_trace.ascend --model demo-qwen2 --tokens 4 --context 128 --outp
 
 ```bash
 python3 -m model_trace.native \
-  --serve-command 'vllm serve demo-qwen2 --tensor-parallel-size 1' \
+  --serve-command 'vllm serve examples/demo-qwen2 --tensor-parallel-size 1' \
   --phase decode --batch-size 4 --context 129 --output qwen2.json
 ```
 
@@ -27,7 +27,7 @@ python3 -m model_trace.native \
 
 [示例启动命令](../examples/dsv41-ep64.serve) 参考 vLLM Ascend 仓库的 `docs/source/tutorials/models/DeepSeek-V4.1-Flash.md`。为单张 A2 选择 TP1、DP64、EP64、块长 128、最大长度 4096 和 Ascend 强制均衡路由。原始配置包含分块 FP8，当前 A2 无法执行。示例显式使用 `--dtype bfloat16` 和 `--hf-overrides '{"quantization_config":null}'` 选择 BF16 占位权重。不会修改原配置，也不会在其他命令遇到不支持的量化时自动降级。
 
-在联网环境运行一次 `bash demo-dsv41/fetch-tokenizer.sh`，将模型目录连同 tokenizer 放到 A2。每次选用新的输出目录。采集和 OP-Model 可以在不同的机器上执行。
+在联网环境运行一次 `bash examples/demo-dsv41/fetch-tokenizer.sh`，将模型目录连同 tokenizer 放到 A2。每次选用新的输出目录。采集和 OP-Model 可以在不同的机器上执行。
 
 ```bash
 export OMP_NUM_THREADS=8 HF_HUB_OFFLINE=1 ASCEND_RT_VISIBLE_DEVICES=0
@@ -63,10 +63,10 @@ done
 在已安装 vLLM Ascend 及自定义算子的 A2 环境执行。原生入口默认输出单个 `trace_view.json`，上方显示实测执行流，下方显示逐层理想数据流。在 `chrome://tracing` 点 Load，选择文件。每个阶段默认只执行一次 Forward。并发版的 Kernel 行数随实测峰值变化，紧凑版显示四行。Layers 标出各层的范围，Modules 标出连续的模块区间，Operators 展示 PyTorch 或 Triton 调用，Kernels 按设备顺序等宽紧排。同一次调用的连续任务共用一个 Operator 区间。模块归属由执行图中的模块路径、算子和输入来源推断，跨层时重新分段。横轴只表示顺序，不能读作耗时。点击算子，在 Details 的 Args 中查看带 bs 的逻辑 Shape（inputs、outputs）及本次采集值（inputs_actual、outputs_actual）。bs 为本地批量。stream 保留原始流编号，order 表示本次采集中的全局任务顺序。
 
 ```bash
-python3 -m model_trace.native --model demo-qwen2 --parallel examples/single.json
-python3 -m model_trace.native --model demo --parallel examples/ep32.json --output moe.json
-python3 -m model_trace.native --model demo-dsv2-lite --parallel examples/dcp2.json --context 1024 --artifacts captures/r0 --output r0.json
-python3 -m model_trace.native --model demo-dsv2-lite --parallel examples/dcp2-rank1.json --context 1024 --artifacts captures/r1 --output r1.json
+python3 -m model_trace.native --model examples/demo-qwen2 --parallel examples/single.json
+python3 -m model_trace.native --model examples/demo --parallel examples/ep32.json --output moe.json
+python3 -m model_trace.native --model examples/demo-dsv2-lite --parallel examples/dcp2.json --context 1024 --artifacts captures/r0 --output r0.json
+python3 -m model_trace.native --model examples/demo-dsv2-lite --parallel examples/dcp2-rank1.json --context 1024 --artifacts captures/r1 --output r1.json
 for rank in r0 r1
 do
   op-model cases captures/$rank/execution_graph.json --version 2 -o captures/$rank/cases.json
@@ -80,14 +80,14 @@ python3 -m model_trace.trace_view captures/r0 captures/r1 --output trace_view.js
 每次执行只运行一个阶段。默认 decode。--batch-size 与原有的 --tokens 都表示请求数。--prompt-len 表示每个新请求的 prompt token 数，默认 128。--context 表示 decode 之前已计算的历史长度，默认 129。prefill 从空缓存开始，decode 单独分配历史块。两次运行不传递 KV 内容，不模拟 PD 服务间的数据传输。
 
 ```sh
-python3 -m model_trace.native --model demo-dsv2-lite --parallel examples/dcp2.json --batch-size 4 --phase prefill --prompt-len 32 --artifacts captures/p --output prefill.json
-python3 -m model_trace.native --model demo-dsv2-lite --parallel examples/dcp2.json --batch-size 4 --phase decode --context 31 --artifacts captures/d --output decode.json
+python3 -m model_trace.native --model examples/demo-dsv2-lite --parallel examples/dcp2.json --batch-size 4 --phase prefill --prompt-len 32 --artifacts captures/p --output prefill.json
+python3 -m model_trace.native --model examples/demo-dsv2-lite --parallel examples/dcp2.json --batch-size 4 --phase decode --context 31 --artifacts captures/d --output decode.json
 python3 -m model_trace.trace_view captures/p captures/d --output pd.json
 ```
 
 ### 原生 Runner 的执行范围
 
-`model_trace.native` 在独立进程中读取 Hugging Face 目录或 config.json。模型目录入口默认采用 dtype=auto 与 dummy 权重，保留量化配置。若后端不支持该配置会报错。文本前向不运行视觉塔，不验证生成精度。部分模型需要额外文件，例如 [DSV4.1 Flash 官方配置](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash/resolve/master/config.json) 的 Engram 需要同版本 tokenizer。demo-dsv41/fetch-tokenizer.sh在联网环境执行一次，离线部署时将整个 demo-dsv41 目录复制到容器。两张 Engram 表在此配置下约占 366 GiB 主机内存。配置和 tokenizer 无需下载权重。
+`model_trace.native` 在独立进程中读取 Hugging Face 目录或 config.json。模型目录入口默认采用 dtype=auto 与 dummy 权重，保留量化配置。若后端不支持该配置会报错。文本前向不运行视觉塔，不验证生成精度。部分模型需要额外文件，例如 [DSV4.1 Flash 官方配置](https://modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash/resolve/master/config.json) 的 Engram 需要同版本 tokenizer。examples/demo-dsv41/fetch-tokenizer.sh在联网环境执行一次，离线部署时将整个 `examples/demo-dsv41` 目录复制到容器。两张 Engram 表在此配置下约占 366 GiB 主机内存。配置和 tokenizer 无需下载权重。
 
 模型目录和 `vllm serve` 两种入口共用 `EngineArgs.create_engine_config()` 的解析结果。ModelTrace 使用 vLLM 的 ModelConfig 校验词表、有效上下文长度和 MoE 能力，并从中取得层数、注意力头数、专家数和每个 token 的专家数。执行图统一输出 `model_config.num_experts` 和 `model_config.num_experts_per_tok`。例如 Mixtral 的 `num_local_experts` 由 vLLM 解析，无需在工作目录修改 config.json。此路径需要镜像中的 vLLM 提供 ModelArchitectureConfig 和相应的 ModelConfig 接口。
 
@@ -148,12 +148,12 @@ Chrome 的 Details 中，scope 保留匹配到的原始路径。对直接在 Att
 在同一台 A2 的同一镜像中测试了 [Qwen3.5-4B](https://modelscope.cn/models/Qwen/Qwen3.5-4B/resolve/master/config.json) 和 [Qwen3.5-35B-A3B](https://modelscope.cn/models/Qwen/Qwen3.5-35B-A3B/resolve/master/config.json) 的原始配置，每个示例目录仅含 config.json。两个模型均使用原生文本 Forward 和 BF16 dummy 权重，无需下载 tokenizer。使用新目录运行以下命令。
 
 ```bash
-python3 -m model_trace.native --model demo-qwen35 --parallel examples/tp2.json \
+python3 -m model_trace.native --model examples/demo-qwen35 --parallel examples/tp2.json \
   --tokens 4 --context 129 --artifacts outputs/tp2-a --output outputs/tp2-a/trace_view.json
-python3 -m model_trace.native --model demo-qwen35 --parallel examples/tp2.json \
+python3 -m model_trace.native --model examples/demo-qwen35 --parallel examples/tp2.json \
   --tokens 7 --context 129 --artifacts outputs/tp2-b --output outputs/tp2-b/trace_view.json
 python3 -m examples.check_batch outputs/tp2-a outputs/tp2-b
-python3 -m model_trace.native --model demo-qwen35-moe --parallel examples/tp2-ep64.json \
+python3 -m model_trace.native --model examples/demo-qwen35-moe --parallel examples/tp2-ep64.json \
   --tokens 4 --context 129 --artifacts outputs/moe --output outputs/moe/trace_view.json
 op-model cases outputs/moe/execution_graph.json --version 2 -o outputs/moe/cases.json
 python3 -m examples.check_runner outputs/moe
@@ -170,8 +170,8 @@ python3 -m examples.check_runner outputs/moe
 以下示例均使用 Qwen3.5-35B-A3B 的原生 decode、dummy 权重和虚拟 EP64。
 
 ```sh
-python -m model_trace.native --model demo-qwen35-moe --parallel examples/pp2-first.json --pp-output stage.safetensors --artifacts stage0 --output stage0.json
-python -m model_trace.native --model demo-qwen35-moe --parallel examples/pp2-last.json --pp-input stage.safetensors --artifacts stage1 --output stage1.json
+python -m model_trace.native --model examples/demo-qwen35-moe --parallel examples/pp2-first.json --pp-output stage.safetensors --artifacts stage0 --output stage0.json
+python -m model_trace.native --model examples/demo-qwen35-moe --parallel examples/pp2-last.json --pp-input stage.safetensors --artifacts stage1 --output stage1.json
 python -m model_trace.trace_view stage0 stage1 --output trace_view.json
 ```
 
@@ -306,7 +306,7 @@ python -m model_trace.trace_view prefill/on decode/on --linked --output trace_vi
 
 ### A5 上单卡采集 DSV4.1 Flash POD W4A4 Prefill
 
-需要支持 POD 的 vLLM Ascend 分支、匹配的 DeepGEMM 与 deep_gemm_pod，以及带有量化配置和 Engram tokenizer 的模型目录。将 [启动参数](../examples/dsv41-a5-pod.serve) 中的 demo-dsv41 替换成该目录。可使用只含配置和 tokenizer 的副本。ModelTrace 解析参数后强制使用 dummy 加载器。
+需要支持 POD 的 vLLM Ascend 分支、匹配的 DeepGEMM 与 deep_gemm_pod，以及带有量化配置和 Engram tokenizer 的模型目录。将 [启动参数](../examples/dsv41-a5-pod.serve) 中的 `examples/demo-dsv41` 替换成该目录。可使用只含配置和 tokenizer 的副本。ModelTrace 解析参数后强制使用 dummy 加载器。
 
 ```bash
 ASCEND_RT_VISIBLE_DEVICES=0 ASCEND_VISIBLE_DEVICES=0 python3 -m model_trace.native \

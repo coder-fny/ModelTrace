@@ -6,7 +6,7 @@ _PACKAGE = Path(__file__).resolve().parent
 
 def _directory(installed, checkout):
     path = _PACKAGE / installed
-    return path if path.is_dir() else _PACKAGE.parent / checkout
+    return path if path.is_dir() else _PACKAGE.parent / "examples" / checkout
 
 
 QWEN_DEMO = _directory("qwen_demo", "demo")

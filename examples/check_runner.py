@@ -15,7 +15,7 @@ def check(directory):
     resources = read("kv_metadata.json")
     ratios = None
     if graph["model"] == "demo-dsv41":
-        config = Path(__file__).resolve().parents[1] / "demo-dsv41" / "config.json"
+        config = Path(__file__).resolve().parent / "demo-dsv41" / "config.json"
         ratios = json.loads(config.read_text())["text_config"]["compress_ratios"]
     expected = [run.get("local_context", run["context"]) + run.get("query_len", 1)] * run["tokens"]
     assert resources and all(r["seq_lens"] == expected for r in resources.values())

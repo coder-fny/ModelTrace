@@ -1,4 +1,4 @@
-vllm serve demo-dsv41 \
+vllm serve examples/demo-dsv41 \
     --served-model-name dsv41 \
     --tensor-parallel-size 1 \
     --data-parallel-size 64 \

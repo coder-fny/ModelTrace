@@ -22,7 +22,7 @@ class TestServe(unittest.TestCase):
     def test_command(self):
         cmd = Path("examples/dsv41-ep64.serve").read_text()
         argv = split_command(cmd)
-        self.assertEqual(argv[:2], ["serve", "demo-dsv41"])
+        self.assertEqual(argv[:2], ["serve", "examples/demo-dsv41"])
         self.assertEqual(json.loads(argv[-1]), {"enable_force_eplb": True})
         self.assertEqual(split_command("vllm serve 'path with space' -tp 2 # note")[1], "path with space")
         for bad in ("echo run", "vllm serve $MODEL_PATH", "vllm serve x; exit",

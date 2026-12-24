@@ -17,8 +17,8 @@ packages = ["model_trace", "model_trace.qwen_demo", "model_trace.dsv41_demo"]
 include-package-data = false
 
 [tool.setuptools.package-dir]
-"model_trace.qwen_demo" = "demo"
-"model_trace.dsv41_demo" = "demo-dsv41"
+"model_trace.qwen_demo" = "examples/demo"
+"model_trace.dsv41_demo" = "examples/demo-dsv41"
 
 [project.optional-dependencies]
 test = ["torch>=2.4", "numpy"]

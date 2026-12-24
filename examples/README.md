@@ -12,6 +12,17 @@
 | MegaMoE 微基准 | [bench_pod_ep8.py](bench_pod_ep8.py) | A5 专用，8 进程模式会实际使用 8 张卡并执行跨卡通信 |
 | 单算子性能回放 | [cache_prefill.py](cache_prefill.py)、[measure_bound.py](measure_bound.py) | 需要独立的 OP-Model、性能库、原始执行图及匹配的运行环境 |
 
-## 实验记录
+## 模型配置
 
-`compare_*.py`、`project_prefill.py`、`prefill_report.py` 和 `interpolate_prefill.py` 是特定实验的分析脚本，部分路径和校准比例对应原采集目录。原始 Profiling、性能库、模型资源和控制张量未随仓库分发。使用这些脚本前请先核对输入文件与实验配置。单卡模拟的 Forward 数据与真实 EP8 融合算子的测量范围不同。
+从仓库根目录执行命令时，使用下表中的目录作为 `--model` 参数。
+
+| 模型 | 配置目录 |
+| --- | --- |
+| Qwen3 MoE | [examples/demo](demo/) |
+| Qwen2 | [examples/demo-qwen2](demo-qwen2/) |
+| Qwen3.5 | [examples/demo-qwen35](demo-qwen35/) |
+| Qwen3.5 MoE | [examples/demo-qwen35-moe](demo-qwen35-moe/) |
+| DeepSeek V2 Lite | [examples/demo-dsv2-lite](demo-dsv2-lite/) |
+| DeepSeek V4.1 Flash | [examples/demo-dsv41](demo-dsv41/) |
+
+这些目录提供模型配置。权重、tokenizer、原始 Profiling 和性能库需要另外准备。DSV4.1 的 tokenizer 可用 [下载脚本](demo-dsv41/fetch-tokenizer.sh) 获取。

@@ -16,11 +16,11 @@ export HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1
 以下命令从源码根目录运行。自动入口会拒绝非空输出目录。直接入口可覆盖同名文件。
 
 ```bash
-python auto_trace.py --model demo --tokens 4 --context 128 --output outputs/first
-python auto_trace.py --model demo --rules outputs/first/verified_rules.json --output outputs/replay
+python auto_trace.py --model examples/demo --tokens 4 --context 128 --output outputs/first
+python auto_trace.py --model examples/demo --rules outputs/first/verified_rules.json --output outputs/replay
 mkdir -p outputs
-python trace.py --model demo --ep 8 64 --tokens 4 64 --out outputs/graph.json
-python trace.py --model demo-qwen2 --ep 1 --tokens 4 --timing cpu --out outputs/dense.json
+python trace.py --model examples/demo --ep 8 64 --tokens 4 64 --out outputs/graph.json
+python trace.py --model examples/demo-qwen2 --ep 1 --tokens 4 --timing cpu --out outputs/dense.json
 ```
 
 直接入口生成图 JSON、同名 HTML 和时间线。可用 --profile-out 单独指定时间线文件。cpu 模式记录 CPU FakeTensor 开销。自动入口固定输出静态时间线。

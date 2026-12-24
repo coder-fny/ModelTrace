@@ -19,7 +19,7 @@ python3 -m model_trace.dsv41_ep --output outputs/dsv41-ep64 --checks gmm_checks.
 
 - gmm_checks.json 记录单卡 BF16 随机输入的分组矩阵乘、SwiGLU 与逐专家参考计算的数值对照，以及投影、Gate、TopK 的 Shape 检查。
 - sim_graph.json 和 sim_trace.json 来自 B=4、EP=64 的 vLLM 文本主干 FakeTensor 代理。回放核对 520 次投影及 MoE 调用的顺序和输出形状。
-- demo-dsv41/shape.json 按项目样例重建，未加载原始权重。稀疏注意力和 mHC 使用代理，未展开 KV 缓存、压缩和 Engram。Dispatch、Combine 为模拟，未运行 64 卡 HCCL。无法从此图推断实际融合方式、设备耗时或通信性能。
+- examples/demo-dsv41/shape.json 按项目样例重建，未加载原始权重。稀疏注意力和 mHC 使用代理，未展开 KV 缓存、压缩和 Engram。Dispatch、Combine 为模拟，未运行 64 卡 HCCL。无法从此图推断实际融合方式、设备耗时或通信性能。
 
 ## A2 上的 40 层 Flash Decoder 局部回放
 

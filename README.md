@@ -4,18 +4,43 @@ ModelTrace 用于分析大模型推理的算子调用、张量 Shape 和数据�
 
 [快速开始](#快速开始) · [原生采集](#原生采集) · [架构](docs/architecture.md) · [设备验收](docs/acceptance.md) · [单算子回放](docs/control-replay.md) · [贡献指南](CONTRIBUTING.md)
 
+## 整体实现架构
+
+`model-trace run` 从一次 Prefill 或 Decode 场景生成两组可对照的轨道。原始 Profiling 提供 Kernel 并发关系，插桩采集补充算子语义和张量依赖。
+
 ```mermaid
-flowchart LR
-    A["vLLM 启动配置 + 输入场景"] --> B["NPUModelRunner<br/>KV Cache · MetadataBuilder"]
-    B --> C["基线 Profiling"]
-    B --> D["带插桩的原生 Forward"]
-    C --> E["profiling.json"]
-    H --> F["trace_view.json"]
-    D --> G["execution_graph.json"]
-    C --> H["逐流验收"]
-    D --> H
-    G --> I["OP-Model 可选回放"]
+flowchart TD
+    CLI["vllm serve 启动命令"] --> Parse["vLLM 原生参数解析"]
+    Config["模型配置 + 并行配置"] --> Engine["EngineArgs · VllmConfig"]
+    Parse --> Engine
+    Engine --> Worker["NPUWorker · 单卡加载占位权重"]
+    Worker --> KV["原生 KV Cache 规划与分配"]
+    Scene["目标 Rank · Prefill / Decode<br/>请求数 · 输入长度 · 历史长度"] --> Batch["构造 SchedulerOutput"]
+    KV --> Runner["NPUModelRunner.execute_model<br/>MetadataBuilder → 原生 Forward"]
+    Batch --> Runner
+    Comm["逻辑进程组 · 模拟跨卡通信"] -.-> Runner
+    Runner --> Baseline["关闭插桩 · Ascend Profiler"]
+    Runner --> Capture["入口发现与语义采集<br/>Module Hook · TorchDispatch · Triton"]
+    Baseline --> Raw["profiling.json<br/>物理流与 Kernel 时间区间"]
+    Capture --> Graph["execution_graph.json<br/>算子、Shape、调用栈与读写依赖"]
+    Capture --> Device["device_graph.json<br/>Kernel 与算子的对应关系"]
+    Raw --> Match["逐流匹配 Kernel<br/>核对名称、类型、顺序和可见 Shape"]
+    Device --> Match
+    Match --> Actual["Actual · 压缩真实并发区间<br/>每条轨道独立展示模块、算子和 Kernel"]
+    Graph --> Actual
+    Graph --> Ideal["Ideal · 按张量依赖排列算子"]
+    Actual --> View["trace_view.json<br/>MindStudio Insight / Chrome Tracing"]
+    Ideal --> View
+    Graph -.-> Replay["可选 OP-Model 联调<br/>用例去重、独立回放、结果核对"]
+    classDef native fill:#dcfce7,stroke:#15803d,color:#14532d
+    classDef sim fill:#fef3c7,stroke:#b45309,color:#78350f
+    classDef output fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    class Worker,KV,Runner native
+    class Comm sim
+    class Raw,Graph,Device,View output
 ```
+
+[实现细节](docs/architecture.md) · [示例与模型配置](examples/README.md) · [实验性 CPU 路径](docs/cpu-ascend.md)
 
 **如何解读结果**　`model-trace run` 逐流核对 Kernel 后，实际执行流使用原始 Profiling 的重叠关系和插桩采集的算子信息，理想数据流按 Operator 张量依赖排列。两者都使用压缩坐标。查看设备耗时请使用原始 Profiling。单卡模拟采用占位权重，跨卡数据交换在本地模拟，无法据此验证多卡通信耗时或模型数值精度。
 
@@ -52,7 +77,7 @@ model-trace demo --output outputs/demo
 ### 单次 Decode
 
 ```bash
-python -m model_trace.native --model demo-qwen2 --parallel examples/single.json \
+python -m model_trace.native --model examples/demo-qwen2 --parallel examples/single.json \
   --phase decode --batch-size 4 --context 128 \
   --artifacts outputs/qwen2 --output outputs/qwen2/trace_view.json
 ```
@@ -61,7 +86,7 @@ python -m model_trace.native --model demo-qwen2 --parallel examples/single.json 
 
 ### A5 单卡 Prefill 与一致性验收
 
-[示例启动命令](examples/dsv41-a5-pod.serve) 使用逻辑 EP8、POD W4A4 和 DeepGEMM。需要支持这些扩展的 A5 镜像。部分模型路径需要 tokenizer，可先运行 `bash demo-dsv41/fetch-tokenizer.sh` 下载并校验文件。
+[示例启动命令](examples/dsv41-a5-pod.serve) 使用逻辑 EP8、POD W4A4 和 DeepGEMM。需要支持这些扩展的 A5 镜像。部分模型路径需要 tokenizer，可先运行 `bash examples/demo-dsv41/fetch-tokenizer.sh` 下载并校验文件。
 
 ```bash
 model-trace run --serve-file examples/dsv41-a5-pod.serve \
@@ -113,7 +138,7 @@ python -m unittest discover -s tests -v
 在已配置 CPU vLLM 的环境中还可以执行静态分析。部分 DSV4.1 FP8 路径依赖额外的 ShapeKernel。使用 `--strict` 禁止自动回退到形状代理，并检查 `coverage.json` 中的实际覆盖范围。
 
 ```bash
-HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1 model-trace --model demo-qwen2 --output outputs/cpu
+HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1 model-trace --model examples/demo-qwen2 --output outputs/cpu
 ```
 
 更多说明见 [CPU 运行指南](docs/usage.md) 和 [架构与实现](docs/architecture.md)。根目录保留历史脚本入口，项目运行代码位于 [model_trace/](model_trace/)。

@@ -22,7 +22,7 @@ dist/
 .idea/
 .vscode/
 
-/demo-dsv41/tokenizer*.json
+/examples/demo-dsv41/tokenizer*.json
 
 # Local benchmarks, databases, weights and device traces
 /epbench/
