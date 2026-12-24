@@ -76,7 +76,9 @@ def export(args, data, issues):
                 if node["output"] is not None:
                     lifetimes.append(dict(case=case, id=node["id"], created=i,
                                           last_direct_use=last.get(node["id"], i), tensor=node["output"]))
+        from model_trace.operators import cpu_trace
         save("execution_graph.json", data)
+        save("trace_view.json", cpu_trace(data))
     operators = [dict(op=k, origin=o, calls=v, direct_meta=meta_status(k)) for (k, o), v in sorted(counts.items())]
     total = sum(counts.values())
     native = sum(v for (_, origin), v in counts.items() if origin == "cpu_fx")

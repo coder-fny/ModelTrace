@@ -100,7 +100,7 @@ python -m examples.capture
 python -m unittest discover -s tests -v
 ```
 
-示例通过 FakeTensor 和 FX 捕获一个带残差连接的 PyTorch 模型，输出 `outputs/tiny/graph.html` 与 `outputs/tiny/execution_graph.json`。测试使用小模型和[固定样例](tests/fixtures/runs/)，无需 NPU。
+示例用 FakeTensor 和与 Ascend 路径共用的 DispatchRecorder 捕获带残差连接的 PyTorch 模型，输出 `outputs/tiny/trace_view.json` 和 `outputs/tiny/execution_graph.json`。测试使用小模型和[固定样例](tests/fixtures/runs/)，无需 NPU。
 
 在已配置 CPU vLLM 的环境中还可以执行静态分析。部分 DSV4.1 FP8 路径依赖额外的 ShapeKernel。使用 `--strict` 禁止自动回退到形状代理，并检查 `coverage.json` 中的实际覆盖范围。
 
@@ -109,3 +109,15 @@ HF_HUB_OFFLINE=1 OMP_NUM_THREADS=1 model-trace --model demo-qwen2 --output outpu
 ```
 
 更多说明见 [CPU 运行指南](docs/usage.md) 和 [架构与实现](docs/architecture.md)。根目录保留历史脚本入口，项目运行代码位于 [model_trace/](model_trace/)。
+
+### CPU 与 NPU 的 Operators 核对
+
+CPU 静态分析成功后也生成 `trace_view.json`。等宽切片表示调用顺序，连线表示记录到的依赖。CPU 端没有设备 Kernel 或并发实测。CPU vLLM 仍走 FX，可能包含视图操作和形状代理，也可能缺少 Ascend 融合、Triton 和底层调用。
+
+使用同一模型、阶段、并行配置和输入场景的两份文件进行核对。
+
+```bash
+python -m model_trace.operators npu/trace_view.json cpu/trace_view.json
+```
+
+工具按实际轨道中算子首次出现的顺序比较名称、次数、输入输出 Shape、dtype 和上游调用位置。它会展开并发切片，按场景与节点去重，忽略 Ideal 轨道。出现差异时返回 1 并输出首个差异。调用方需自行确认场景相同。匹配仅说明上述字段一致，不能证明数值、底层实现或性能相同。
