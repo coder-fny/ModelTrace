@@ -337,7 +337,7 @@ def combine(directories, output, *, streams=False, flows=False, focus=None, kern
 
 def build(directory):
     directory = Path(directory)
-    data, = combine([directory], directory / "trace_view.html")
+    data = load_case(directory)
     case = device_case(data)
     from model_trace.chrome import write
     if data.get("runner") and (directory / "execution_graph.json").exists():

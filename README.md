@@ -30,12 +30,15 @@ python -m pip install .
 model-trace demo --output outputs/demo
 ```
 
-在浏览器中打开 `outputs/demo/TraceView.html`，切换 Batch、EP 和 Rank，查看路由与 Shape。这个离线示例使用 DSV4.1 Flash 的形状代理，无需下载模型权重、安装 PyTorch 或连接设备。详见[代理范围](docs/dsv41-ep.md)。
+**打开 `outputs/demo/trace_view.json`**。在 MindStudio Insight 的 Timeline 中导入文件，或在 Chrome 中打开 `chrome://tracing`，选择 Load。示例直接解压已采集的 Trace Event JSON，无需 PyTorch、NPU 或模型权重。也可以指定文件名，例如 `model-trace demo --output trace-view.json`。
 
+
+- 展开 **Actual** 查看 Layers、Modules、Operators 和两条 Kernel 轨道。点击算子查看 Shape、调用栈和上下游。
+- 展开 **Ideal** 查看按数据依赖排列的 Operator。两组按层边界对齐，图中横轴用于展示顺序和并发。真实计时请查看独立的 `profiling.json`。
 
 | 目标 | 入口 | 额外环境 |
 | --- | --- | --- |
-| 查看离线形状示例 | `model-trace demo` | 无 |
+| 导出已采集的 Trace View JSON | `model-trace demo` | 无 |
 | 捕获小型 PyTorch 模型 | `python -m examples.capture` | PyTorch、NumPy |
 | 静态分析本地 Decode 路径 | `model-trace --model …` | 兼容的 CPU vLLM |
 | 采集单次原生 Forward | `python -m model_trace.native` | Ascend 推理环境 |

@@ -88,7 +88,12 @@ class AscendTests(unittest.TestCase):
             (path / "dispatch.json").write_text(json.dumps(data))
             (path / "trace.json").write_text(json.dumps(trace))
             build(path)
-            self.assertEqual((path / "trace_view.html").read_text().count("</script>"), 1)
+            self.assertFalse((path / "trace_view.html").exists())
+            self.assertTrue(json.loads((path / "trace_view.json").read_text())["traceEvents"])
+            # HTML export is still available when explicitly requested.
+            from model_trace.trace_view import combine
+            combine([path], path / "custom.html")
+            self.assertEqual((path / "custom.html").read_text().count("</script>"), 1)
 
     def test_batch_axis_and_cache(self):
         from model_trace.device_shapes import project, symbolic

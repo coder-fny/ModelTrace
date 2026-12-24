@@ -100,7 +100,7 @@ def replay(directory):
 
 def build(directory, checks=None):
     directory.mkdir(exist_ok=True, parents=True)
-    verified = []
+
     if checks:
         for item in json.loads(checks.read_text())["results"]:
             case = simulate(item["batch"], item["ep"], item["rank"])
@@ -111,18 +111,17 @@ def build(directory, checks=None):
             if not (item["passed"] and shapes == item["shapes"]
                     and case["route"]["expert_tokens"] == item["counts"]):
                 raise ValueError(f"A2 shape or route mismatch: {item}")
-            verified.append([case["batch"], case["ep"], case["rank"]])
-    payload = dict(ops=template(), verified=verified, eps=EPS)
-    page = Path(__file__).with_name("dsv41_ep.html").read_text(encoding="utf8")
-    (directory / "TraceView.html").write_text(page.replace("__DATA__", json.dumps(payload)), encoding="utf8")
+        print("A2 shape and routing checks passed")
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="model-trace demo", description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--checks", type=Path)
     parser.add_argument("--replay", action="store_true", help="Also run the vLLM text proxy in a compatible image")
     args = parser.parse_args(argv)
+    if not (args.replay or args.checks):
+        parser.error("choose --checks or --replay. For the device trace use model-trace demo")
     build(args.output, args.checks)
     if args.replay:
         replay(args.output)

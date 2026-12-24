@@ -125,7 +125,7 @@ def export(args, data, issues):
 
 def main():
     if sys.argv[1:2] == ["demo"]:
-        from model_trace.dsv41_ep import main as demo
+        from model_trace.demo import main as demo
         return demo(sys.argv[2:])
     if sys.argv[1:2] == ["run"]:
         from model_trace.pipeline import main as run
@@ -134,7 +134,7 @@ def main():
         prog="model-trace",
         description="ModelTrace | Explore inference operators, shapes and dependencies.",
         usage="%(prog)s {demo,run} ...  |  %(prog)s --model MODEL --output OUTPUT [options]",
-        epilog="model-trace demo --help  •  offline shape explorer (no PyTorch required)\n"
+        epilog="model-trace demo --help  •  export the A5 profiling-style JSON sample\n"
                "model-trace run --help   •  Ascend Prefill / Decode and device verification\n"
                "model-trace --model ...  •  static CPU analysis with vLLM (options above)",
         formatter_class=argparse.RawDescriptionHelpFormatter,

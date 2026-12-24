@@ -7,7 +7,7 @@ export OMP_NUM_THREADS=1 HF_HUB_OFFLINE=1
 python3 -m model_trace.ascend --model demo-qwen2 --tokens 4 --context 128 --output outputs/a2
 ```
 
-打开 `outputs/a2/trace_view.html`。只需采集一次。默认显示 NPU 任务名和出现顺序，所有任务等宽，无时间间隙。点击任务可查看 Shape 公式和多个 Batch 的对照，输入 1 至 64 的整数可更新整张表，支持隐藏拷贝或导出 CSV。首尾 IN 和 OUT 为输入及输出阶段。
+将 `outputs/a2/trace_view.json` 导入 MindStudio Insight 或 Chrome Tracing。以下交互功能仅适用于显式导出的旧版 HTML。默认显示 NPU 任务名和出现顺序，所有任务等宽，无时间间隙。点击任务可查看 Shape 公式和多个 Batch 的对照，输入 1 至 64 的整数可更新整张表，支持隐藏拷贝或导出 CSV。首尾 IN 和 OUT 为输入及输出阶段。
 
 `device_trace.json` 供 Perfetto 查看，时间戳为任务序号。原始 `trace.json` 和 `dispatch.json` 仅用于重建和验证，保留原始记录。已有采集可离线运行 `python3 -m model_trace.trace_view outputs/a2 --output TraceView.html`，也可以传入多个目录切换基准。
 

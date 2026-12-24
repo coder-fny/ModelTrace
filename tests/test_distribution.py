@@ -17,9 +17,20 @@ class DistributionTests(unittest.TestCase):
     def test_demo_and_help(self):
         with TemporaryDirectory() as tmp:
             subprocess.run([sys.executable, "-m", "model_trace", "demo", "--output", tmp], check=True)
-            page = (Path(tmp) / "TraceView.html").read_text()
-            self.assertIn("GMM Up", page)
-            self.assertNotIn("__DATA__", page)
+            output = Path(tmp) / "trace_view.json"
+            self.assertEqual(list(Path(tmp).iterdir()), [output])
+            trace = json.loads(output.read_bytes())
+            events = trace["traceEvents"]
+            self.assertEqual({e["pid"] for e in events}, {1, 2})
+            self.assertEqual(trace["views"][0]["actual_lanes"], 2)
+            kernels = [e for e in events if e["ph"] == "X" and e["pid"] == 1 and e["tid"] >= 5]
+            self.assertEqual(len(kernels), 1205)
+            self.assertTrue(any(e["args"].get("python_stack") and e["args"].get("inputs") for e in kernels))
+            for pid in (1, 2):
+                starts, ends = [[e["id"] for e in events if e["pid"] == pid and e["ph"] == ph]
+                                for ph in ("s", "f")]
+                self.assertTrue(starts)
+                self.assertCountEqual(starts, ends)
         for opt in ([], ["run"], ["demo"]):
             result = subprocess.run([sys.executable, "-m", "model_trace", *opt, "--help"],
                                     check=True, capture_output=True, text=True)
