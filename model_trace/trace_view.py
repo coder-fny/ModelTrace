@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from model_trace.graph.correlation import load_case
-from model_trace.graph.device_shapes import device_case, device_trace
+from model_trace.graph.device_shapes import device_case
 
 
 def combine(directories, output, *, streams=False, flows=False, focus=None, kernel_gap=4, timeline=False, ideal=None, compact=False, linked=False, match_line=False):
@@ -67,23 +67,24 @@ def combine(directories, output, *, streams=False, flows=False, focus=None, kern
     return cases
 
 
-def build(directory):
+def build(directory, *, view="all"):
+    """Export only the requested layout unless keeping a diagnostic workspace."""
     directory = Path(directory)
     data = load_case(directory)
-    case = device_case(data)
     from model_trace.view.chrome import write
     if data.get("runner") and (directory / "execution_graph.json").exists():
         from model_trace.device_graph import attach
         from model_trace.view.chrome import write_streams
         data["device_graph"] = attach(directory, data)
         from model_trace.view.compare import compare
-        write(directory / "trace_compact.json", [case])
-        write_streams(directory / "trace_streams.json", [data])
-        (directory / "trace_view.json").write_text(json.dumps(compare([data]), ensure_ascii=False, allow_nan=False))
+        if view in ("all", "compact"):
+            write(directory / "trace_compact.json", [device_case(data)])
+        if view in ("all", "streams"):
+            write_streams(directory / "trace_streams.json", [data])
+        if view in ("all", None):
+            (directory / "trace_view.json").write_text(json.dumps(compare([data]), ensure_ascii=False, allow_nan=False))
     else:
-        write(directory / "trace_view.json", [case])
-    (directory / "device_trace.json").write_text(json.dumps(device_trace(case)))
-    print(f"{len(case['tasks'])} device tasks")
+        write(directory / "trace_view.json", [device_case(data)])
 
 
 if __name__ == "__main__":

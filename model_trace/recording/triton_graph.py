@@ -112,6 +112,15 @@ def finish(rec, node, compiled):
     if missing and getattr(rec, "controls", None):
         rec.controls.invalidate()
     call["reads"] = [dict(edge=i) for i in sorted(reads)]
+    # The first launch gives us the specialization. Drop speculative copies
+    # of write-only buffers, but retain any input read through an alias.
+    if not missing and getattr(rec, "controls", None):
+        read_storage = {node["inputs"][i]["tensor"].get("storage_id") for i in reads}
+        for i in writes - reads:
+            edge = node["inputs"][i]
+            storage = edge["tensor"].get("storage_id")
+            if storage is not None and storage not in read_storage:
+                rec.controls.discard_output(edge)
     for i in sorted(writes):
         call["writes"].append(dict(edge=i))
         sid = node["inputs"][i]["tensor"]["storage_id"]

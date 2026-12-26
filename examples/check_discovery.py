@@ -6,6 +6,8 @@ import sys
 
 from examples.check_replay import coverage
 
+from examples._trace import compact_events
+
 
 def check(folder):
     def read(name):
@@ -22,7 +24,7 @@ def check(folder):
     by_node = {ref["node"]: results[c["case_id"]] for c in manifest["cases"] for ref in c["refs"]}
     counts = coverage(folder)
     expected = defaultdict(list)
-    for event in read("trace_view")["traceEvents"]:
+    for event in compact_events(folder):
         if event["ph"] != "X" or event["tid"] != 3:
             continue
         args = event["args"]

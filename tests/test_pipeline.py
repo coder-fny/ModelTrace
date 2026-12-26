@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from model_trace.pipeline import main, check_streams
+from model_trace.pipeline import main, check_streams, finish
 
 
 def row(stream, name):
@@ -23,7 +23,7 @@ class PipelineTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_streams([a, b, c], graph)
 
-    def test_separate_artifacts(self):
+    def test_separate_runners_publish_only_pair(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp) / "result"
             serve = Path(tmp) / "serve"
@@ -41,17 +41,28 @@ class PipelineTest(unittest.TestCase):
                     else:
                         (folder / "dispatch.json").write_text(json.dumps(dict(
                             phase="prefill", tokens=4, query_len=128, scheduled_tokens=512, weights="dummy")))
-                        (folder / "trace_view.json").write_text('[{"ts":42}]')
-                        (folder / "device_graph.json").write_text(json.dumps(dict(
-                            timing_source="capture", nodes=[dict(operator_id="x", stream=1, device=row(1, "a"))])))
+                        (folder / "trace_view.json").write_text(json.dumps(dict(traceEvents=[dict(ts=42)])))
+                        (folder / "execution_graph.json").write_text(json.dumps(dict(device_graph=dict(
+                            timing_source="capture", nodes=[dict(operator_id="x", stream=1, device=row(1, "a"))]))))
                 return SimpleNamespace(returncode=0)
             with patch("model_trace.pipeline.subprocess.run", side_effect=invoke), patch(
                     "model_trace.pipeline.device_rows", return_value=[row(1, "a")]):
                 main(["--serve-file", str(serve), "--output", str(root), "--verify", "--separate-runners", "--capture-timing"])
-            self.assertEqual((root / "profiling.json").read_bytes(), b'[{"ts":123}]\n')
-            self.assertFalse((root / "trace_view.json").is_symlink())
-            self.assertEqual((root / "trace_view.json").read_text(), '[{"ts":42}]')
-            self.assertEqual(json.loads((root / "acceptance.json").read_text())["status"], "passed")
+            self.assertEqual({f.name for f in root.iterdir()}, {"trace_view.json", "execution_graph.json"})
+            trace = json.loads((root / "trace_view.json").read_bytes())
+            self.assertEqual(trace["traceEvents"], [{"ts": 42}])
+            self.assertEqual(trace["verification"]["differences"], [])
+            self.assertEqual(json.loads((root / "execution_graph.json").read_bytes())["device_graph"]["timing_source"],
+                             "capture")
+
+    def test_reject_mismatch_before_publication(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            graph = dict(timing_source="capture", nodes=[dict(operator_id="x", stream=1, device=row(1,"a"))])
+            (folder / "execution_graph.json").write_text(json.dumps(dict(device_graph=graph)))
+            with patch("model_trace.pipeline.device_rows", return_value=[row(1,"other")]), self.assertRaises(ValueError):
+                finish(folder, folder, folder/"out", verify=True)
+            self.assertFalse((folder/"out").exists())
 
     def test_shared_runner(self):
         from model_trace.engine.runner import capture_series
@@ -85,7 +96,9 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(steps, [(None, True, False, set()), ("off", False, False, {"staging-0"}),
                                      (None, False, True, {"baseline-0"})])
             info = json.loads((root / "series.json").read_text())
-            self.assertEqual({item["runner"] for item in info["forwards"].values()}, {id(runner)})
+            self.assertEqual(list(info["forwards"]), ["discovery", "baseline", "capture"])
+            self.assertTrue(all(set(item) == {"seconds", "finished", "timing"}
+                                for item in info["forwards"].values()))
 
     def test_prefill_one_worker_without_orphans(self):
         with TemporaryDirectory() as tmp:
@@ -94,7 +107,7 @@ class PipelineTest(unittest.TestCase):
             serve.write_text("vllm serve fake")
             def invoke(cmd, **kwargs):
                 self.assertIn("--series", cmd)
-                base = root / "session"
+                base = Path(cmd[cmd.index("--artifacts")+1])
                 folder = base / "discovery"
                 folder.mkdir(parents=True)
                 (base / "baseline").mkdir()
@@ -103,19 +116,19 @@ class PipelineTest(unittest.TestCase):
                 (folder / "native_plan.json").write_text("{}")
                 (folder / "dispatch.json").write_text(json.dumps(dict(
                     phase="prefill", tokens=4, query_len=128, scheduled_tokens=512, weights="dummy")))
-                (folder / "trace_view.json").write_text('[{"ts":17}]')
-                (folder / "device_graph.json").write_text(json.dumps(dict(
-                    timing_source="capture", nodes=[dict(operator_id="x", stream=1, device=row(1, "a"))])))
+                (folder / "trace_view.json").write_text(json.dumps(dict(traceEvents=[dict(ts=17)])))
+                (folder / "execution_graph.json").write_text(json.dumps(dict(device_graph=dict(
+                    timing_source="capture", nodes=[dict(operator_id="x", stream=1, device=row(1, "a"))]))))
                 return SimpleNamespace(returncode=0)
 
-            with patch("model_trace.fusion.generate", return_value={"kernels": 1}) as fusion, patch(
+            device = dict(timing_source="profiling.json", nodes=[])
+            with patch("model_trace.fusion.align", return_value=({"traceEvents": []}, device)) as fusion, patch(
                     "model_trace.pipeline.subprocess.run", side_effect=invoke) as proc, patch(
                     "model_trace.pipeline.device_rows", return_value=[row(1, "a")]):
                 main(["--serve-file", str(serve), "--output", str(root), "--verify"])
             proc.assert_called_once()
-            root = root.resolve()
-            fusion.assert_called_once_with(root/"session/discovery", root/"session/baseline", root/"profiling.json", root)
-            self.assertEqual(json.loads((root/"acceptance.json").read_text())["timing_source"], "profiling.json")
-            self.assertFalse((root / "trace_view.json").is_symlink())
-            self.assertEqual((root / "trace_view.json").read_text(), '[{"ts":17}]')
-            self.assertEqual((root / "profiling.json").read_text(), "[]")
+            base = Path(proc.call_args.args[0][-1])
+            fusion.assert_called_once_with(base/"discovery", base/"baseline", base/"baseline/trace.json")
+            self.assertFalse(base.exists())
+            self.assertEqual({f.name for f in root.iterdir()}, {"trace_view.json", "execution_graph.json"})
+            self.assertEqual(json.loads((root/"execution_graph.json").read_bytes())["device_graph"], device)

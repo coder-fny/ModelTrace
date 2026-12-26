@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import sys
 
+from examples._trace import compact_events
+
 
 def coverage(folder):
     def read(name):
@@ -27,7 +29,7 @@ def coverage(folder):
     by_dispatch = {n["dispatch_id"]: by_node[n["id"]] for n in run["nodes"]
                    if "dispatch_id" in n}
     counts, unique, by_op = Counter(), {}, {}
-    for event in read("trace_view.json")["traceEvents"]:
+    for event in compact_events(folder):
         if event["tid"] != 3 or event["ph"] != "X":
             continue
         args = event["args"]

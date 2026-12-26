@@ -7,10 +7,9 @@
 | 小模型捕获 | [capture.py](capture.py) | CPU PyTorch，无需 vLLM |
 | 单卡与逻辑并行 | [single.json](single.json)、[ep64.json](ep64.json)、[dcp2.json](dcp2.json) | 与 `model_trace.native --model` 配合使用，详见[设备文档](../docs/ascend.md) |
 | 启动命令 | [A2 BF16](dsv41-ep64.serve)、[A5 POD W4A4](dsv41-a5-pod.serve) | 两个设备示例使用不同的量化和并行配置 |
-| 执行图校验 | [check_runner.py](check_runner.py)、[check_kernel_shapes.py](check_kernel_shapes.py) | 使用已生成的真实设备产物 |
-| 完整 Forward 计时 | [measure_prefill.py](measure_prefill.py) | DSV4.1 Flash 单卡模拟 EP8，2 次预热、10 次 Event 计时、5 次独立 Profiling |
-| MegaMoE 微基准 | [bench_pod_ep8.py](bench_pod_ep8.py) | A5 专用，8 进程模式会实际使用 8 张卡并执行跨卡通信 |
-| 单算子性能回放 | [cache_prefill.py](cache_prefill.py)、[measure_bound.py](measure_bound.py) | 需要独立的 OP-Model、性能库、原始执行图及匹配的运行环境 |
+| 执行图校验 | [check_runner.py](check_runner.py)、[check_kernel_shapes.py](check_kernel_shapes.py) | 需显式保留 `--artifacts` 调试目录和对应的用例 |
+
+PP 和 SP 的单卡示例可参见 [PP 首段](pp2-first.json)、[PP 末段](pp2-last.json)及 [SP](sp2.json)。每段 PP 单独运行，首段的 `--pp-output` 作为下一段的 `--pp-input`。
 
 ## 模型配置
 

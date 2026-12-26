@@ -3,15 +3,33 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import torch
 
+from examples._trace import compact_events
 from model_trace.recording.dispatch import DispatchRecorder
+from model_trace.view.chrome import profile
 from model_trace.trace_view import build
 from model_trace.graph.correlation import summarize
 
 
 class AscendTests(unittest.TestCase):
+    def test_compact_diagnostics(self):
+        compact = profile([dict(tokens=1, tasks=[])])
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            default = folder / "trace_view.json"
+            default.write_text(json.dumps(compact))
+            self.assertEqual(compact_events(folder), compact["traceEvents"])
+            for label in ("Modules", "Operators"):
+                other = dict(ph="M", tid=3, name="thread_name", args=dict(name=label))
+                default.write_text(json.dumps(dict(traceEvents=[other])))
+                with self.assertRaisesRegex(ValueError, "--compact"):
+                    compact_events(folder)
+            (folder / "trace_compact.json").write_text(json.dumps(compact))
+            self.assertEqual(compact_events(folder), compact["traceEvents"])
+
     def test_dispatch(self):
         layer = torch.nn.Linear(4, 8, bias=False)
         rec = DispatchRecorder(layer)
@@ -136,8 +154,19 @@ class AscendTests(unittest.TestCase):
         self.assertEqual(project(dispatch_shapes(mla, 64, 6)["inputs"], 4),
                          [[4,64,512], [8,128,1,512], [4,2], [5], [4], [64], [1024]])
 
-    def test_device_only(self):
-        from model_trace.graph.device_shapes import device_trace
-        trace = device_trace(dict(tokens=4, tasks=[dict(name=name) for name in ("A", "B")]))
-        self.assertEqual([(e["ts"], e["dur"], e["cat"]) for e in trace["traceEvents"]
-                          if e["ph"] == "X"], [(0, 1, "NPU"), (1, 1, "NPU")])
+    def test_device_views(self):
+        from model_trace.demo import synthetic_case, demo_graph
+        names = {None: "trace_view.json", "compact": "trace_compact.json", "streams": "trace_streams.json"}
+        for view in (*names, "all"):
+            with self.subTest(view=view), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp)
+                case = dict(synthetic_case(), runner="NPUModelRunner")
+                (folder / "execution_graph.json").write_text(json.dumps(demo_graph(case)))
+                with patch("model_trace.trace_view.load_case", return_value=case):
+                    build(folder, view=view)
+                expected = set(names.values()) if view == "all" else {names[view]}
+                self.assertEqual({p.name for p in folder.iterdir()},
+                                 expected | {"device_graph.json", "execution_graph.json"})
+                if view in ("compact", "all"):
+                    kernels = [e for e in compact_events(folder) if e["ph"] == "X" and e["tid"] == 3]
+                    self.assertEqual([(e["ts"], e["dur"]) for e in kernels], [(i, 1) for i in range(6)])

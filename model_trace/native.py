@@ -6,6 +6,7 @@ import tempfile
 import shutil
 from pathlib import Path
 from model_trace.parallel.runtime import Parallel
+from model_trace.artifacts import execution_graph, output_dir, publish
 
 
 def main():
@@ -18,8 +19,8 @@ def main():
     p.add_argument("--rank", type=int, help="Logical DP rank for serve input")
     p.add_argument("--tp-rank", type=int)
     p.add_argument("--pp-rank", type=int)
-    p.add_argument("--output", type=Path, default=Path("trace_view.json"))
-    p.add_argument("--artifacts", type=Path, help="Keep raw capture and execution_graph.json for OP-Model")
+    p.add_argument("--output", type=Path, default=Path("outputs/native"), help="New or empty capture directory")
+    p.add_argument("--artifacts", type=Path, help="Low-level workspace for raw profiler and audit tools only")
     p.add_argument("--tokens", "--batch-size", type=int, default=4, help="Number of requests")
     p.add_argument("--phase", choices=("prefill", "decode"), default="decode")
     p.add_argument("--context", type=int, help="Computed history per decode request (default 129)")
@@ -32,6 +33,8 @@ def main():
     p.add_argument("--discover-native", action="store_true", help="Profile native Python launch scopes")
     p.add_argument("--capture-controls", action="store_true",
                    help="Save integer and bool control inputs for replay (may contain token IDs)")
+    p.add_argument("--control-limit-mib", type=int, help="Maximum MiB per control tensor (default 4)")
+    p.add_argument("--control-budget-mib", type=int, help="Maximum MiB of controls per capture (default 512)")
     p.add_argument("--series", action="store_true", help="Run independent profiles on one initialized worker")
     p.add_argument("--audit", choices=("off", "on"), help="Profiler baseline or instrumented acceptance run")
     view = p.add_mutually_exclusive_group()
@@ -44,6 +47,9 @@ def main():
         p.error("--snapshot-native requires --native-plan without --shapes-only")
     if args.shapes_only and args.capture_controls:
         p.error("--shapes-only excludes control snapshots")
+    for limit in (args.control_limit_mib, args.control_budget_mib):
+        if limit is not None and (not args.capture_controls or limit < 1):
+            p.error("Control limits require --capture-controls and positive MiB values")
     if args.view and args.audit == "off":
         p.error("The baseline has no annotated lanes")
     if args.audit and not args.artifacts:
@@ -52,16 +58,22 @@ def main():
         p.error("--native-plan requires --artifacts and a separate non-audit capture")
     if args.audit and args.capture_controls:
         p.error("audit excludes control snapshots because they add copy kernels")
-    if args.capture_controls and not args.artifacts:
-        p.error("--capture-controls requires --artifacts")
     if args.series:
         if (not args.artifacts or args.audit or args.native_plan or args.discover_native
                 or args.capture_controls or args.pp_output or args.view or args.phase != "prefill"):
             p.error("--series requires fresh prefill artifacts and manages capture modes internally")
         args.shapes_only = True
     target = args.output
-    if not args.series and (target.suffix != ".json" or target.exists()):
-        p.error("Choose an unused .json output path")
+    if not args.artifacts:
+        try:
+            target = output_dir(target)
+        except ValueError as exc:
+            p.error(str(exc))
+    elif not args.series:
+        if target == p.get_default("output"):
+            target = args.artifacts / "trace_view.json"
+        if target.suffix != ".json" or target.exists():
+            p.error("Choose an unused .json output path")
     with tempfile.TemporaryDirectory() as temp:
         args.output = args.artifacts or Path(temp, "capture")
         # The serve parser imports platform plugins that register composite ops.
@@ -70,11 +82,15 @@ def main():
             capture(args, p)
         if args.series:
             return
-        target.parent.mkdir(parents=True, exist_ok=True)
         # Select the requested view even when the target is inside the capture directory.
         filename = {"compact": "trace_compact.json", "streams": "trace_streams.json"}.get(
             args.view, "trace_view.json")
         source = args.output / ("trace.json" if args.audit == "off" else filename)
+        if not args.artifacts:
+            graph = execution_graph(args.output) if args.capture_controls else args.output / "execution_graph.json"
+            publish(target, source, graph)
+            return
+        target.parent.mkdir(parents=True, exist_ok=True)
         if source.resolve() != target.resolve():
             shutil.copyfile(source, target)
         print(target)

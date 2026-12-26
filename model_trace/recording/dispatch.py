@@ -8,6 +8,21 @@ from model_trace.graph.execution import (Identities, declaration, encode, return
                                    storage_of, unknown)
 
 
+def _stack_file(filename, package):
+    """Retain installed package paths without exposing local directory prefixes."""
+    path = filename.replace("\\", "/")
+    for marker in ("/site-packages/", "/dist-packages/"):
+        if marker in path:
+            return path.rsplit(marker, 1)[1]
+    # Editable installs also need package-relative paths for module attribution.
+    name = path.rsplit("/", 1)[-1]
+    if package:
+        relative = f"{package.replace('.', '/')}/{name}"
+        if path == relative or path.endswith("/" + relative):
+            return relative
+    return name
+
+
 def tensors(value):
     return [t for t in tree_leaves(value) if isinstance(t, torch.Tensor)]
 
@@ -46,14 +61,16 @@ class DispatchRecorder(TorchDispatchMode):
             if code.co_name != "__torch_dispatch__":
                 # Avoid repeatedly hashing whole code objects on deep model stacks.
                 ref = id(code)
-                self._codes.setdefault(ref, code)
+                if ref not in self._codes:
+                    filename = _stack_file(code.co_filename, frame.f_globals.get("__package__"))
+                    self._codes[ref] = (code, filename)
                 frames.append((ref, frame.f_lineno))
             frame = frame.f_back
         key = tuple(frames)
         if key not in self._stack_ids:
             stack = "\n".join(
-                f"{c.co_filename.split('/site-packages/')[-1]}:{line} in {c.co_name}"
-                for ref, line in frames for c in (self._codes[ref],))
+                f"{filename}:{line} in {c.co_name}"
+                for ref, line in frames for c, filename in (self._codes[ref],))
             self._stack_ids[key] = self.stacks.setdefault(stack, len(self.stacks))
         return self._stack_ids[key]
 
@@ -132,9 +149,22 @@ class DispatchRecorder(TorchDispatchMode):
                         origin="ascend_dispatch", missing=[]))
                 source = self.producer[tid]
                 inputs.append(dict(id=source, tensor=meta, device_type=t.device.type))
+                if param and t.device.type == "npu" and not hasattr(t, "fake_mode"):
+                    # A packed weight can have identical shape and stride to ND.
+                    import torch_npu
+                    inputs[-1]["npu_format"] = int(torch_npu.get_npu_format(t))
                 if t.device.type == "cpu" and t.is_pinned():
                     inputs[-1]["pinned"] = True
-                if getattr(self, "controls", None):
+                # Integer weight storage and scaled accumulator values are data.
+                # Keep indices and routing inputs constrained even in the same call.
+                role = getattr(arg, "name", None)
+                if t.dtype == torch.int32 and param and role == "weight":
+                    inputs[-1]["data_role"] = "integer_weight"
+                elif (t.dtype == torch.int32 and role == "x" and source.startswith("op")
+                      and {"weight_scale", "activation_scale"}.issubset(named)
+                      and kwargs.get("weight_scale") is not None and kwargs.get("activation_scale") is not None):
+                    inputs[-1]["data_role"] = "scaled_accumulator"
+                elif getattr(self, "controls", None):
                     self.controls.observe(inputs[-1], t, arg, op, writer=self.last_write.get(sid))
                 deps.append(source)
                 if param:

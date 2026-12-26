@@ -272,6 +272,16 @@ def multistream(cases):
                         simulated=n["simulated"], device=n["device"], timing_source=graph["timing_source"])
             if args.get("kernel") != n["name"] or args.get("graph_node") != n["operator_id"]:
                 raise ValueError("Device graph identity mismatch")
+            if "io" in n:
+                io = n["io"]
+                args.update(inputs=io["input"], outputs=io["output"],
+                            shape_source=io["evidence"]["source"],
+                            profiler_inputs=n["device"]["input"], profiler_outputs=n["device"]["output"])
+                if "ports" in io["evidence"]:
+                    args["tensor_access"] = [f'{name} {p["mode"]} {p["shape"]}'
+                                             for name, p in io["evidence"]["ports"].items()]
+                else:
+                    args["output_count"] = io["evidence"]["output_count"]
             name = ("[sim] " if n["simulated"] else "") + n["name"]
             # Keep the full symbol in args.kernel for exact profiler matching.
             if args.get("pod") == "W4A4":
@@ -290,7 +300,7 @@ def multistream(cases):
             column.sort(key=lambda t: t[0])
             for tid, cat in enumerate(("Layer", "Module", "Operator"), 1):
                 group = {}
-                for lane, args, op in column:
+                for _, args, op in column:
                     if tid == 3:
                         key = args.get("graph_node") or args["device_node"]
                         group[key] = (op["name"], op["args"])

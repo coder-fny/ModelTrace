@@ -247,9 +247,9 @@ def markdown(report):
             lines.append(f'| {r["index"]} | {r["layer"]} | {r["off_stream"]} · `{r["off"]}` | '
                          f'{r["on_stream"]} · `{r["on"]}` |')
     lines += ['', '## 设备任务归属', '']
-    for key, label in (("dispatch", "直接关联 Dispatch"), ("shared_host_to_device_flow", "共享设备流标识关联"),
+    for kind, label in (("dispatch", "直接关联 Dispatch"), ("shared_host_to_device_flow", "共享设备流标识关联"),
                        ("triton", "独立 Triton 启动"), ("unlinked", "未找到来源")):
-        lines.append(f'- {label} {links["links"].get(key, 0)} 个')
+        lines.append(f'- {label} {links["links"].get(kind, 0)} 个')
     lines += [f'- 缺 Python 栈 {len(links["no_stack"])} 个',
               f'- 上述任务中有 {links["simulated_kernels"]} 个属于通信模拟的本地实现', '',
               '## 无 Dispatch ID 的 Kernel', '', '| Kernel | 关联方式 | 次数 |', '|---|---|---:|']

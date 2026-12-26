@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from model_trace.graph.profiler import device_rows, signature
+from model_trace.graph.kernel_io import kernel_io
 
 
 def pack(nodes):
@@ -79,6 +80,16 @@ def build_graph(case, baseline=None):
         positions[stream] += 1
     if any(streams.values()):
         raise ValueError("Additional baseline kernels")
+    launches = {c["id"]: c for c in case.get("triton_nodes", {}).values()}
+    counts = Counter(n["operator_id"] for n in nodes)
+    for n in nodes:
+        op = n["operator_id"]
+        # A launch's tensor boundary cannot be assigned to each subkernel.
+        if n["simulated"] or (op in launches and counts[op] != 1):
+            continue
+        io = kernel_io(n["device"], launches.get(op, {}))
+        if io:
+            n["io"] = io
     nodes.sort(key=lambda n: Decimal(n["start"]))
     peak = pack(nodes)
     calls = list(case.get("calls", {}).values()) + list(case.get("triton_nodes", {}).values())

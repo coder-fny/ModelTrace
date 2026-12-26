@@ -7,7 +7,7 @@ from torch.fx.experimental.proxy_tensor import make_fx
 
 from model_trace.cpu.capture import _serialize, capture_forward
 from model_trace.graph.execution import execution_graph
-from model_trace.cpu.experts import lib  # Register shape-only grouped_mm.
+import model_trace.cpu.experts  # noqa: F401 - registers grouped_mm for FakeTensor.
 
 
 class Views(torch.nn.Module):

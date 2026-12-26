@@ -40,9 +40,18 @@ class TestAdapt(unittest.TestCase):
         self.out = Path(self.tmp.name)
 
     def test_retry_and_reuse(self):
-        for rules in [None, self.out / "verified_rules.json"]:
-            with Adaptation(self.out, rules=rules) as session:
+        verified = None
+        for rules in [None, self.out / "verified_rules.json", self.out / "execution_graph.json"]:
+            if rules:
+                payload = verified if rules.name == "verified_rules.json" else {
+                    "graph_version": 1, "coverage": {"verified_rules": verified}}
+                rules.write_text(json.dumps(payload))
+            with Adaptation(rules=rules) as session:
                 graph = session.execute(capture)
+                verified = session.verified
+                self.assertEqual(len(verified), 2)
+                if not rules:
+                    self.assertEqual(list(self.out.iterdir()), [])
                 self.assertEqual(len(session.history), 2)
                 self.assertTrue(all(e["cached"] == bool(rules) for e in session.history))
                 self.assertEqual(graph[-2]["output"]["shape"], [16, 8])
@@ -57,7 +66,7 @@ class TestAdapt(unittest.TestCase):
     def test_stale_rule(self):
         rules = self.out / "old.json"
         rules.write_text(json.dumps({"mt_test.projection.default": {"recipe": "clone"}}))
-        with Adaptation(self.out, rules=rules) as session, self.assertRaises(RuntimeError):
+        with Adaptation(rules=rules) as session, self.assertRaises(RuntimeError):
             session.execute(capture)
         self.assertIn("Cached rule differs", session.history[0]["reason"])
         self.assertIsNone(projection._abstract_fn)
@@ -67,21 +76,21 @@ class TestAdapt(unittest.TestCase):
         self.addCleanup(lib._destroy)
         lib.define("unknown(Tensor x) -> Tensor")
         lib.impl("unknown", torch.relu, "CPU")
-        with Adaptation(self.out) as session, self.assertRaises(RuntimeError):
+        with Adaptation() as session, self.assertRaises(RuntimeError):
             with FakeTensorMode(allow_fallback_kernels=False):
                 session.execute(lambda: torch.ops.no_meta_example.unknown(torch.empty(3)))
         self.assertEqual(session.history[0]["inputs"][0]["shape"], [3])
         self.assertEqual(session.history[0]["status"], "blocked")
 
     def test_reject_unknown(self):
-        with Adaptation(self.out) as session, self.assertRaises(RuntimeError):
+        with Adaptation() as session, self.assertRaises(RuntimeError):
             with FakeTensorMode(allow_fallback_kernels=False):
                 session.execute(lambda: unknown(torch.empty(3)))
         self.assertEqual(session.history[0]["status"], "blocked")
         self.assertIsNone(unknown._abstract_fn)
 
     def test_limit(self):
-        with Adaptation(self.out, limit=1) as session, self.assertRaises(RuntimeError):
+        with Adaptation(limit=1) as session, self.assertRaises(RuntimeError):
             session.execute(capture)
         self.assertIn("limit", session.history[-1]["reason"])
         self.assertIsNone(projection._abstract_fn)

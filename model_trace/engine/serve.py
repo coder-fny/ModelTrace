@@ -76,7 +76,7 @@ def single_device(engine, args):
         if limit is not None and limit > 0 and limit < required:
             raise ValueError(f"{key}={limit} cannot fit this single step ({required})")
     for key in ("speculative_config", "kv_transfer_config", "enable_eplb",
-                "async_scheduling", "kv_cache_memory_bytes", "num_gpu_blocks_override"):
+                "async_scheduling", "num_gpu_blocks_override"):
         if getattr(engine, key, None):
             raise ValueError(f"{key} is unsupported by single-step capture")
     if getattr(engine, "prefill_context_parallel_size", 1) != 1:
@@ -101,9 +101,9 @@ def single_device(engine, args):
     changes = {}
     for name, value in overrides.items():
         if hasattr(engine, name) and getattr(engine, name) != value:
-            changes[name] = value
+            changes[name] = args.model.name if name == "model" else value
             setattr(engine, name, value)
     if args.engine is not None:
         args.scenario["serve_overrides"] = changes
-    print("vllm serve: single-device overrides", changes, flush=True)
+    print("vllm serve: single-device overrides", sorted(changes), flush=True)
     return engine

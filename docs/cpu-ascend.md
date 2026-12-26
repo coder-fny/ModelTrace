@@ -9,7 +9,7 @@ model-trace --model "$MODEL" --phase prefill --tokens 128 --output outputs/prefi
 model-trace --model "$MODEL" --phase decode --tokens 4 --context 128 --output outputs/decode
 ```
 
-Prefill 输入一条连续序列，Decode 输入四条单步请求。CPU 侧执行 vLLM 模型的 FakeTensor Forward，只提供输入 ID 和位置，不构造 Ascend 的 KV Cache 或 Attention Metadata。需要设备上下文、真实张量值或缺少 Fake 实现的路径可能阻塞。请查看 `coverage.json`。成功时可打开 `trace_view.json` 查看调用和依赖。
+Prefill 输入一条连续序列，Decode 输入四条单步请求。CPU 侧执行 vLLM 模型的 FakeTensor Forward，只提供输入 ID 和位置，不构造 Ascend 的 KV Cache 或 Attention Metadata。需要设备上下文、真实张量值或缺少 Fake 实现的路径可能阻塞。失败时查看终端中的阻塞阶段，成功时执行图的 `coverage` 提供覆盖情况。成功时可打开 `trace_view.json` 查看调用和依赖。
 
 ## 复用已注册的实现
 

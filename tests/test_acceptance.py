@@ -83,6 +83,29 @@ class AcceptanceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "configurations"):
                 compare(Path(tmp))
 
+    def test_async_id_collision_requires_unique_launch_evidence(self):
+        def event(ph, cat, ts, tid, **data):
+            return dict(ph=ph, cat=cat, pid=1, tid=tid, ts=ts, dur=1, **data)
+        events = []
+        nodes = []
+        for i, start in enumerate((1, 5)):
+            nodes.append(dict(id=i, op="test"))
+            events.extend([event("X", "cpu_op", start, 1, name=f"MT/{i}/test"),
+                           event("s", "async_npu", start, 1, id=10),
+                           event("s", "HostToDevice", start+1, 2, id=i),
+                           event("f", "async_npu", 10, 3+i, id=10),
+                           event("f", "HostToDevice", 10, 3+i, id=i),
+                           event("X", "kernel", 10, 3+i, name="K",
+                                 args={"Task Type": "AI_VECTOR_CORE"})])
+        def owners():
+            return {t["stream"]: t["parent"] for t in summarize(dict(nodes=nodes), events)["tasks"]}
+        self.assertEqual(owners(), {3: 0, 4: 1})
+        events.reverse()
+        self.assertEqual(owners(), {3: 0, 4: 1})
+        # Both origins now precede both launches. No unique mapping exists.
+        next(e for e in events if e["cat"] == "HostToDevice" and e["ts"] == 2)["ts"] = 7
+        self.assertEqual(owners(), {3: None, 4: None})
+
     def test_one_to_many_flow_and_ambiguous_flow(self):
         def event(ph, cat, ts, tid, **data):
             return dict(ph=ph, cat=cat, pid=1, tid=tid, ts=ts, dur=1, **data)

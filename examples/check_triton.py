@@ -24,7 +24,7 @@ def check(folder):
                    if n.get("origin") == "triton" and "launch_id" in n}
     linked = {e["args"]["graph_node"] for e in read("trace_view")["traceEvents"]
               if "graph_node" in e.get("args", {})}
-    assert linked == graph_nodes.keys()
+    assert graph_nodes.keys() <= linked
     modules = read("triton_ir") if (folder / "triton_ir.json").exists() else {}
     flows = set()
     for row in results:

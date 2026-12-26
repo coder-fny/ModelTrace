@@ -1,8 +1,6 @@
 # 架构与实现
 
-![ModelTrace 执行流程](model-trace-serve.svg)
-
-[高清流程图](model-trace-serve.png) · [配置文件入口](model-trace-flow.svg) · [原架构总览](model-trace.svg)
+[当前实现架构](../README.md#整体实现架构) · [执行图接口](execution-graph.md)
 
 [Ascend 采集入口](ascend.md#从模型配置生成-chrome-设备时间轴)每次运行一个阶段。比较 Prefill 和 Decode 时，分别采集并保存两份 `trace_view.json`。单卡使用占位权重和虚拟通信，适合检查算子顺序与逻辑 Shape，不能据此验证多卡数值或性能。
 
@@ -25,50 +23,41 @@
 
 采集时另选目标 rank、阶段、bs 和序列长度。服务并发上限不能确定某一步的实际批量。启动命令入口复用本地模型目录，无需额外提供并行 JSON。见[运行示例](ascend.md#从-vllm-启动命令采集)。
 
-## 与 OP-Model 的接口
+## 与下游的接口
 
-[模型采集、单算子回放与性能预测架构图](model-performance-architecture.svg) 展示两个项目的分工。ModelTrace 导出执行图和设备任务，OP-Model 负责管理用例和性能样本。离线形状示例不产生设备测量值。
+标准导出器 [artifacts.py](../model_trace/artifacts.py) 将两个文件同时发布到新目录或空目录。CPU 使用同一份 FX 图，Ascend 在完成逐流核对后将选定的设备图嵌入执行图。`run` 的验收摘要随 Trace View 保存。OP-Model 读取执行图，ModelOpt 读取 Trace View。采集器不会启动任何回放或优化任务。
 
 ## CPU 静态分析流程
 
 ```mermaid
 flowchart TD
-  A[本地 config.json] --> B[auto_trace.discover]
-  B --> C[trace.run]
-  C --> D[vLLM 模型解析与 FakeTensor 初始化]
-  D --> E[capture_forward]
-  E --> F[report.analyze]
-  E -. 缺少 Fake 实现 .-> G[adaptation.Adaptation]
-  G -. 验证通过后重试 .-> E
-  D --> H[profile_forward]
-  H --> I[timeline.static_trace]
-  I --> J[trace.json]
-  F --> K[auto_trace.export]
-  K --> L[执行图、覆盖率、生命周期]
-  D -. 初始化失败 .-> M[阻塞诊断]
-  M --> K
+  A[本地 config.json] --> B[vLLM 解析与 FakeTensor 初始化]
+  B --> C[capture_forward]
+  C -. 缺少 Fake 实现 .-> D[Adaptation]
+  D -. 验证通过后重试 .-> C
+  C --> E[FX 节点与张量依赖]
+  E --> F[execution_graph.json]
+  E --> G[trace_view.json]
+  B -. 初始化失败 .-> H[终端错误信息]
 ```
 
 ## 从配置到执行图
 
 1. [trace.py](../model_trace/trace.py) 通过 EngineArgs 和 get_model_architecture 获取实际模型类。CPU 与 Ascend 共用 vLLM 解析后的层数、注意力头和专家配置。
 2. 单进程 Gloo 初始化 world size 1。在 FakeTensorMode 中构建模型并调用原生 Forward。Decode 每个请求使用一个新 token，Prefill 使用连续位置的单个请求。CPU 路径没有真实 Attention Metadata、KV 分配、调度、采样或 logits。
-3. 内置 [capture_forward](../model_trace/cpu/capture.py) 返回 FX 节点。根据输入、输出、权重、依赖和来源标记计算静态指标。另一次独立 Forward 用 Profiler 捕获作用域和算子。两种结果粒度不同，不能按序号配对。
-4. [timeline.py](../model_trace/cpu/timeline.py) 过滤辅助操作和嵌套调用。每条轨道从零开始，静态作用域宽度表示其中保留的算子数量。
+3. [capture_forward](../model_trace/cpu/capture.py) 返回 FX 节点。[operators.py](../model_trace/operators.py) 按调用顺序生成等宽算子和依赖连线。
 
 ## FX 捕获
 
 使用 make_fx 的 fake 模式执行一次双输入 Forward。接口保留原始算子异常，以便 Adaptation 检查并重试。inputs 按出现顺序记录位置参数和关键字参数中的 FX 引用，包括重复使用同一张量的情况。output 保存 Shape 和原有 dtype，多输出节点保留嵌套结构，图末尾的 output 节点通过 inputs 引用返回值。
 
-weights 根据参数对象和共享存储跟踪视图。deps 包含直接输入和已知的最近写入节点。对于显式声明可写参数的算子，捕获器按底层存储保守处理，可能为互不重叠的切片添加额外依赖。未在 Schema 中声明的副作用无法可靠识别。origin、序号与工作量由调用方和报告模块补充。
+weights 根据参数对象和共享存储跟踪视图。deps 包含直接输入和已知的最近写入节点。对于显式声明可写参数的算子，捕获器按底层存储保守处理，可能为互不重叠的切片添加额外依赖。未在 Schema 中声明的副作用无法可靠识别。输入边在可确定时记录设备类型。
 
-## EP 与估算
+## EP 模拟
 
 [routing.py](../model_trace/parallel/routing.py) 按全局 token 顺序循环分配 top-k 个专家，专家按编号对 EP 取模放置。EP 等于逻辑 DP，每次只追踪一个 rank。
 
 CPU 在 EP=1 时直接使用原生专家模块。显式指定 EP>1 时，只有暴露兼容专家工厂和进程组接口的未量化模型可以使用 [模拟专家](../model_trace/cpu/experts.py)。每个场景独立选择执行方式，模拟路由不依赖真实得分。
-
-[report.py](../model_trace/cpu/report.py) 只对 aten.mm 和模拟 grouped_mm 累加 2MNK。常规 KV 逻辑字节数为 2 × 层数 × tokens × (context + 1) × KV 头数 × 头维度 × 元素字节数。远程发送量计入 dispatch 和 combine，排除本地副本。该估算不含通信协议开销。last_direct_use 只记录最后直接引用，视图可能共享存储。
 
 ## 原生注册与自动适配
 

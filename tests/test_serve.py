@@ -39,11 +39,12 @@ class TestServe(unittest.TestCase):
             command = "vllm serve " + tmp
             source = root / "launch.txt"
             source.write_text(command)
-            argv = ["native", "--output", str(root / "view.json"), *opts]
+            argv = ["native", "--output", str(root / "view"), *opts]
             argv.extend(["--serve-file", str(source)] if "--phase" in opts else ["--serve-command", command])
 
             def run(args):
                 args.output.mkdir()
+                (args.output / "execution_graph.json").write_text("{}")
                 (args.output / "trace_view.json").write_text("{}")
 
             with patch("sys.argv", argv), patch("model_trace.engine.serve.parse_engine", return_value=parsed) as parser, \
@@ -54,6 +55,8 @@ class TestServe(unittest.TestCase):
             self.assertIs(args.engine, parsed)
             self.assertEqual(parsed.data_parallel_size, 1)
             self.assertEqual(parsed.load_format, "dummy")
+            self.assertEqual(parsed.model, str(root.resolve()))
+            self.assertNotIn(str(root.resolve()), json.dumps(args.scenario))
             self.assertFalse(parsed.enforce_eager)
             self.assertTrue(parsed.enable_prefix_caching)
             self.assertEqual(parsed.additional_config["custom"], 123)

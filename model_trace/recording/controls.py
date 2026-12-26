@@ -22,6 +22,16 @@ class ControlCapture:
     def invalidate(self):
         self._saved.clear()
 
+    def discard_output(self, edge):
+        edge.pop("control_skipped", None)
+        for i in range(len(self.pending)-1, -1, -1):
+            item, value = self.pending[i]
+            if item is edge:
+                # Triton edges have no schema argument, so are never cached.
+                self.pending.pop(i)
+                self.remaining += value.numel() * value.element_size()
+                break
+
     @staticmethod
     def view_key(meta, writer):
         # Storage IDs are unique for the capture, even after allocator reuse.

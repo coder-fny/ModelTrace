@@ -81,11 +81,30 @@ def model_dimensions(model_config):
         num_experts_per_tok=model_config.get_num_experts_per_tok())
 
 
+def cache_budget(planning, cfg, groups):
+    """Size this single worker's cache for at least one full-length request."""
+    requested = getattr(cfg.cache_config, "kv_cache_memory_bytes", None)
+    if requested is not None:
+        if requested <= 0:
+            raise ValueError("kv_cache_memory_bytes must be positive")
+        return requested  # The native planner validates explicit limits.
+    floor = 2 << 30
+    # Older planners do not expose the group-based sizing helpers.
+    usage = getattr(planning, "_max_memory_usage_bytes_from_groups", None)
+    block = getattr(planning, "_pool_bytes_per_block_from_builder", None)
+    builder_for = getattr(planning, "get_kv_cache_config_builder", None)
+    if not groups or usage is None or block is None or builder_for is None:
+        return floor
+    builder = builder_for(cfg)
+    # Match vLLM's capacity check, including BlockPool's reserved null block.
+    return max(floor, usage(builder, cfg, groups) + block(builder, cfg, groups))
+
+
 def run(args):
     from model_trace.engine.serve import engine_from_directory
     from vllm.config import set_current_vllm_config
     from vllm_ascend.worker.worker import NPUWorker
-    from vllm.v1.core.kv_cache_planning import get_global_kv_cache_groups, get_kv_cache_configs
+    from vllm.v1.core import kv_cache_planning as planning
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         engine = args.engine or engine_from_directory(args)
@@ -96,7 +115,6 @@ def run(args):
             cfg.parallel_config.data_parallel_size_local = 1
             cfg.parallel_config.data_parallel_rank = 0
         args.resolved_model = resolved_model(args, cfg.model_config)
-        print("vLLM model config", vars(args.resolved_model), flush=True)
         from contextlib import nullcontext
         from model_trace.recording.relocation import track
         with set_current_vllm_config(cfg), (nullcontext() if args.audit == "off" else track()) as allocations:
@@ -118,10 +136,13 @@ def run(args):
                 specs = [worker.get_kv_cache_spec()]
                 from vllm.v1.attention.backends.utils import resolve_kv_cache_layout
                 layout = resolve_kv_cache_layout(cfg, [worker.get_supported_kv_cache_layouts()], specs[0].values())
-                groups = get_global_kv_cache_groups(cfg, specs)
+                groups = planning.get_global_kv_cache_groups(cfg, specs)
                 cfg.adjust_dcp_kv_cache_interleave_size(groups)
                 worker.set_kv_cache_layout(layout.name, cfg.parallel_config.cp_kv_cache_interleave_size)
-                cache, = get_kv_cache_configs(cfg, specs, [2 << 30], groups)
+                budget = cache_budget(planning, cfg, groups)
+                args.scenario["kv_cache_budget_bytes"] = budget
+                print("KV cache budget (bytes)", budget, flush=True)
+                cache, = planning.get_kv_cache_configs(cfg, specs, [budget], groups)
                 cache.kv_cache_layout = cfg.cache_config.kv_cache_layout
                 worker.initialize_from_config(cache)
                 runner = worker.model_runner
@@ -130,20 +151,18 @@ def run(args):
                     capture_series(args, cfg, runner, cache, exchanges)
                 else:
                     capture(args, cfg, runner, cache, args.delegates, exchanges)
-                print("OK", type(runner), cache.num_blocks)
 
 
 def capture_series(args, cfg, runner, cache, exchanges):
     """Profile separate fresh batches without reloading weights or compiling again."""
     import gc
-    import os
     from copy import copy
     from model_trace.graph.correlation import load_case
     from model_trace.vendor import plan
 
     checkpoint(args, "initialize_cache")
     root = args.output
-    stats = dict(initialization=args.times, pid=os.getpid(), forwards={})
+    stats = dict(initialization=args.times, forwards={})
     previous = set()
     plan_file = root / "discovery" / "native_plan.json"
     for name in ("discovery", "baseline", "capture"):
@@ -162,7 +181,7 @@ def capture_series(args, cfg, runner, cache, exchanges):
         exchanges.clear()
         if current.allocations is not None:
             current.allocations.used.clear()
-        print("Forward", name, "runner", id(runner), flush=True)
+        print("Forward", name, flush=True)
         before = perf_counter()
         capture(current, cfg, runner, cache, args.delegates, exchanges)
         # No sampling in forward-only mode. Release the pending sampling
@@ -171,7 +190,7 @@ def capture_series(args, cfg, runner, cache, exchanges):
         previous = {current.request_prefix + str(i) for i in range(args.tokens)}
         gc.collect()
         stats["forwards"][name] = dict(seconds=round(perf_counter()-before, 3),
-            runner=id(runner), cache=id(cache), finished=len(current.finished_requests),
+            finished=len(current.finished_requests),
             timing=current.times)
         if current.discover_native:
             then = perf_counter()
@@ -352,11 +371,12 @@ def capture(args, cfg, runner, cache, delegates, exchanges):
     rec.capture_stacks = True
     if getattr(args, "capture_controls", False):
         from model_trace.recording.controls import ControlCapture
-        rec.controls = ControlCapture()
+        rec.controls = ControlCapture(
+            per_tensor=(getattr(args, "control_limit_mib", None) or 4) << 20,
+            budget=(getattr(args, "control_budget_mib", None) or 512) << 20)
     module_roles = module_roles_by_type(model)
     builders = sorted({type(b).__name__ for groups in runner.attn_groups
                        for g in groups for b in g.metadata_builders})
-    print("Metadata builders:", builders, "Composite forwards:", sorted(delegates))
     step = schedule_batch(cfg, cache, args)
     incoming = None
     if args.parallel.pp_rank:
@@ -382,7 +402,7 @@ def capture(args, cfg, runner, cache, delegates, exchanges):
     options = audit_setup(args, prof) if audit else profiler_options(args.output, prof)
     with prof.profile(**options, activities=[prof.ProfilerActivity.CPU, prof.ProfilerActivity.NPU],
                       schedule=prof.schedule(wait=0, warmup=0, active=1, repeat=1),
-                      record_shapes=True) as pr:
+                      record_shapes=True):
         if audit == "off":
             # Preserve only virtual MC2 exchange. No dispatch mode or hooks.
             from model_trace.acceptance import baseline_transport
@@ -458,7 +478,6 @@ def capture(args, cfg, runner, cache, delegates, exchanges):
                                     interleave=cfg.parallel_config.cp_kv_cache_interleave_size,
                                     communication="symmetric_replicas")
     (args.output / "kv_metadata.json").write_text(json.dumps(planes))
-    print("KV resources:", len(planes), list(planes.items())[:1])
     info = dict(composites=composites, python_stacks=list(rec.stacks), triton_stack_ids=launch_stacks, model=args.model.name, runner=type(runner).__name__,
                 batch_inputs=batch_inputs, decoder_path=layer_path, metadata_builders=builders, dtype=str(cfg.model_config.dtype).removeprefix("torch."), quantization=cfg.model_config.quantization,
                 cache_layout=cache.kv_cache_layout, cache_blocks=cache.num_blocks, tokens=args.tokens, context=args.context,
@@ -516,7 +535,7 @@ def capture(args, cfg, runner, cache, delegates, exchanges):
                             runs=[dict(args.scenario, nodes=rec.graph_nodes)])
     (args.output / "execution_graph.json").write_text(json.dumps(graph, allow_nan=False))
     (args.output / "dispatch.json").write_text(json.dumps(dict(info, nodes=rec.nodes(), triton_launches=launches, module_roles=module_roles)))
-    build(args.output)
+    build(args.output, view="all" if args.artifacts else args.view)
     checkpoint(args, "export")
     (args.output / "timing.json").write_text(json.dumps(args.times, indent=2))
     print("Seconds", args.times)

@@ -254,7 +254,7 @@ def device_case(case):
                           query_len=case.get("query_len", 1), launches=case.get("triton_launches", ()))
     roles = module_roles(case["nodes"], case.get("topk", 1) > 1)
     tasks = []
-    for i, t in enumerate(case["tasks"]):
+    for t in case["tasks"]:
         node = case["nodes"][t["parent"]] if t["parent"] is not None else {}
         name = t["name"]
         rule = symbolic(t, case.get("tokens", 1))
@@ -329,13 +329,3 @@ def device_case(case):
                 virtual_ep=case.get("virtual_ep", False), parallel=case.get("parallel", {}), device=case.get("device"), tokens=case.get("tokens", 1),
                 context=case.get("context"), dtype=case.get("dtype", "FP16"),
                 tasks=tasks)
-
-
-def device_trace(case):
-    """Perfetto-compatible ordinal trace, with no host tracks or real timestamps."""
-    events = [dict(ph="M", pid=1, tid=1, name="thread_name",
-                   args=dict(name="NPU · task order only"))]
-    for i, t in enumerate(case["tasks"]):
-        events.append(dict(ph="X", pid=1, tid=1, cat="NPU", name=t["name"],
-                           ts=i, dur=1, args=dict(t, batch=case["tokens"])))
-    return {"traceEvents": events, "timing": "Ordinal only, equal width per device task"}

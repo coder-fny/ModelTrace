@@ -1,7 +1,18 @@
 include CONTRIBUTING.md
-include auto_trace.py trace.py
-recursive-include docs *.md *.svg *.png
-recursive-include examples *.py *.json *.serve *.md
-recursive-include tests *.py
-include examples/demo-dsv41/fetch-tokenizer.sh
-exclude examples/demo-dsv41/tokenizer*.json
+include docs/acceptance.md docs/architecture.md docs/ascend.md docs/control-replay.md
+include docs/cpu-ascend.md docs/execution-graph.md docs/usage.md docs/modeltrace-architecture.svg
+
+# Only ship the public examples. Local model directories may contain weights,
+# tokenizer data, credentials or unredacted launch commands.
+include examples/README.md examples/_trace.py examples/capture.py examples/op_model.py
+include examples/check_batch.py examples/check_concurrency.py examples/check_dcp.py
+include examples/check_discovery.py examples/check_kernel_shapes.py examples/check_replay.py
+include examples/check_runner.py examples/check_serve.py examples/check_triton.py
+include examples/demo/config.json examples/demo-dsv2-lite/config.json examples/demo-dsv41/config.json
+include examples/demo-qwen2/config.json examples/demo-qwen35/config.json examples/demo-qwen35-moe/config.json
+include examples/demo-dsv41/fetch-tokenizer.sh examples/dsv41-a5-pod.serve examples/dsv41-ep64.serve
+include examples/dcp2.json examples/dcp2-rank1.json examples/ep32.json examples/ep64.json
+include examples/pp2-first.json examples/pp2-last.json examples/single.json examples/sp2.json
+include examples/tp2-ep64.json examples/tp2.json
+
+include tests/__init__.py tests/test_*.py

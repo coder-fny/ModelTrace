@@ -1,5 +1,7 @@
 # Ascend 设备算子一致性验收
 
+标准 `model-trace run --verify` 将逐流验收和并发核对写入 `trace_view.json` 的 `verification` 与 `concurrency`。设备调度保存在 `execution_graph.json` 的 `device_graph`。如果基线与插桩逐流不一致，默认停止发布。以下命令适用于需要单独保留原始资料的开发调试。
+
 在同一张卡、同一镜像内依次运行两个独立进程。每个进程只采一个阶段的一次原生前向。使用新的输出目录，在已准备好示例模型与 tokenizer 的仓库根目录执行。
 
 ```bash

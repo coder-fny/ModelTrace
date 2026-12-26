@@ -12,7 +12,12 @@ class DistributionTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             subprocess.run([sys.executable, "-m", "model_trace", "demo", "--output", tmp], check=True)
             output = Path(tmp) / "trace_view.json"
-            self.assertEqual(list(Path(tmp).iterdir()), [output])
+            graph_file = output.with_name("execution_graph.json")
+            self.assertEqual(set(Path(tmp).iterdir()), {output, graph_file})
+            graph = json.loads(graph_file.read_bytes())
+            self.assertTrue(graph["synthetic"])
+            self.assertEqual(len(graph["runs"][0]["nodes"]), 6)
+            self.assertEqual(graph["device_graph"]["peak_concurrency"], 3)
             trace = json.loads(output.read_bytes())
             events = trace["traceEvents"]
             self.assertEqual({e["pid"] for e in events}, {1, 2})
@@ -33,3 +38,5 @@ class DistributionTests(unittest.TestCase):
             result = subprocess.run([sys.executable, "-m", "model_trace", *opt, "--help"],
                                     check=True, capture_output=True, text=True)
             self.assertIn("model-trace", result.stdout)
+            self.assertNotIn("opportunities", result.stdout)
+            self.assertNotIn("--replay", result.stdout)

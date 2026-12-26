@@ -20,6 +20,6 @@ python -m unittest discover -s tests -v
 python -m examples.capture
 ```
 
-修改资源或打包配置时，运行 `python -m pip install build` 和 `python -m build`，在仓库以外的新环境中安装生成的 wheel，执行 `model-trace demo --output demo` 并检查 `demo/trace_view.json`。CI 同时检查离线示例与 CPU 测试，设备功能请额外说明硬件、软件栈、请求形状和模拟范围。
+修改资源或打包配置时，运行 `python -m pip install build` 和 `python -m build`，在仓库以外的新环境中安装生成的 wheel，执行 `model-trace demo --output demo` 并确认只生成 `demo/trace_view.json` 和 `demo/execution_graph.json`。新增公开文档或示例时，同步更新 `MANIFEST.in` 中的文件清单。CI 同时检查离线示例与 CPU 测试，设备功能请额外说明硬件、软件栈、请求形状和模拟范围。
 
 提交 Issue 或 PR 前请清理真实启动参数中的敏感路径、网络地址、模型数据及访问凭据。控制张量、调用栈和 Profiling 可能含业务数据，优先使用最小合成样例。

@@ -9,6 +9,8 @@ from pathlib import Path
 from model_trace.graph.profiler import device_index, device_rows, signature
 from model_trace.graph.correlation import load_case
 
+from examples._trace import compact_events
+
 
 def align_streams(original, captured):
     # Preserve original indices across independent streams. Never reorder within a stream.
@@ -44,12 +46,13 @@ def compare(folder, baseline):
     index = device_index(folder, "profile_device.csv")
     results = {r["case_id"]: r for r in replay["results"]}
     calls = defaultdict(list)
-    for e in read("trace_view.json")["traceEvents"]:
+    events = compact_events(folder)
+    for e in events:
         if e["ph"] == "X" and e["tid"] == 3 and not e["args"].get("simulated"):
             calls[e["args"]["graph_node"]].append(e["args"])
     if not calls:
         raise ValueError("No captured calls")
-    visible = [e["args"]["device"] for e in read("trace_view.json")["traceEvents"]
+    visible = [e["args"]["device"] for e in events
                if e["ph"] == "X" and e["tid"] == 3 and e["args"].get("device")]
     expected = [t["device_row"] for t in case["tasks"] if t.get("device_row") and
                 (t["parent"] is None or (case["nodes"][t["parent"]].get("op_context") or {}).get("source") != "simulated")]

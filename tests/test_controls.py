@@ -12,6 +12,34 @@ from model_trace.recording.dispatch import DispatchRecorder
 
 
 class ControlTests(unittest.TestCase):
+    def test_drop_write_only_snapshot_and_refund_budget(self):
+        capture = ControlCapture(budget=8)
+        x = torch.ones(2, dtype=torch.int32)
+        first, second = {}, {}
+        capture.observe(first, x, None)
+        capture.observe(second, x, None)
+        self.assertIn("control_skipped", second)
+        capture.discard_output(second)
+        capture.discard_output(first)
+        self.assertNotIn("control_skipped", second)
+        self.assertEqual(capture.remaining, 8)
+        self.assertEqual(capture.pending, [])
+
+    def test_registered_integer_weight_is_not_an_index(self):
+        model = torch.nn.Module()
+        model.register_parameter("weight", torch.nn.Parameter(
+            torch.ones(4, 2, dtype=torch.int32), requires_grad=False))
+        rec = DispatchRecorder(model)
+        rec.controls = ControlCapture()
+        index = torch.tensor([0, 2])
+        with rec:
+            torch.ops.aten.embedding.default(model.weight, index)
+        weight, lookup = rec.graph_nodes[-1]["inputs"]
+        self.assertEqual(weight["data_role"], "integer_weight")
+        self.assertNotIn("data_role", lookup)
+        self.assertEqual(len(rec.controls.pending), 1)
+        self.assertIs(rec.controls.pending[0][0], lookup)
+
     def test_before_mutation_and_content_reuse(self):
         rec = DispatchRecorder(torch.nn.Module())
         rec.controls = ControlCapture()

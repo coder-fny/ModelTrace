@@ -1,8 +1,24 @@
 # 控制张量采集与单算子回放
 
-## 在同一镜像上复现
+## 两个文件的标准接口
 
-准备 [DSV4.1 Flash 示例](ascend.md#dsv41-flash-ep64) 的模型配置和 tokenizer。下例从 ModelTrace 的仓库根目录执行，假设已经安装 OP-Model 命令行工具，两个仓库位于同一父目录。每轮使用新目录。
+仅在回放需要控制值时，使用 `python -m model_trace.native --capture-controls`。控制张量可能包含 token ID，请限制访问。默认采集不导出这些内容。以下命令在两个独立的目录中运行采集与回放。
+
+```bash
+python -m model_trace.native --model examples/demo-qwen2 --parallel examples/single.json --capture-controls --output outputs/capture
+mkdir -p outputs/replay
+graph=outputs/capture/execution_graph.json
+op-model cases "$graph" --version 2 -o outputs/replay/cases.json
+op-model replay outputs/replay --device npu --control-graph "$graph"
+```
+
+NPU 参数张量还记录物理格式编号 `npu_format`。量化权重可能具有相同的 Shape 和 stride，但存储格式不同，OP-Model 回放前按记录恢复权重布局。这个字段只包含格式信息。
+
+控制值随执行图的 `tensor_values` 保存。OP-Model 会核对图和用例的标识。使用 `--synthetic` 时无需控制值，无法可靠生成的输入会单独标记。
+
+## 低层调试与历史分文件回放
+
+准备 [DSV4.1 Flash 示例](ascend.md#dsv41-flash-ep64) 的模型配置和 tokenizer。下例从 ModelTrace 的仓库根目录执行，假设已经安装 OP-Model 命令行工具。每轮使用新目录。
 
 ```bash
 export OMP_NUM_THREADS=8 HF_HUB_OFFLINE=1 ASCEND_RT_VISIBLE_DEVICES=0
@@ -13,7 +29,7 @@ for phase in prefill decode; do
     --artifacts "$d" --output "$d/trace_view.json" || exit 1
   op-model cases "$d/execution_graph.json" --version 2 -o "$d/cases.json" || exit 1
   python3 -m examples.check_runner "$d" || exit 1
-  python3 ../op-model/op_model/replay.py "$d" || exit 1
+  op-model replay "$d" --device npu || exit 1
   python3 -m examples.check_replay "$d" || exit 1
 done
 ```
@@ -31,7 +47,7 @@ done
 
 `replay.json` 记录每个用例的执行结果。浮点权重及普通激活使用按 case_id 设种子的合成输入，普通 INT8 数据置零。恢复控制值和视图后按原 overload 调用 torch.ops，并执行 NPU 同步。检查返回张量的 Shape、dtype、返回数量及写入目标的张量规格。通过不代表数值一致、实际发生了写入或特定 Kernel 耗时。单次调用也不保证单独发射一个设备任务。
 
-`coverage.json` 用单阶段 Trace 的 dispatch_id 关联原图节点和去重用例。`linked_cases` 按不同 case_id 计数，`device_steps` 按展示格数计数。无 dispatch_id 的任务记为 unlinked。模拟通信只记 proxy。纯视图、主机操作等仍保留在全量用例中，不能计入设备算子通过率。
+`coverage.json` 用单阶段紧凑视图的 graph_node 或 dispatch_id 关联原图节点和去重用例。`linked_cases` 按不同 case_id 计数，`device_steps` 按展示格数计数。无 dispatch_id 的任务记为 unlinked。模拟通信只记 proxy。纯视图、主机操作等仍保留在全量用例中，不能计入设备算子通过率。
 
 改变并行配置时，原控制值和关联关系仅适用于原始输入。只有能确认算子路径、切分轴、补齐和路由规则的部分才能推导新规格。需要实测性能库或校准模型才能从规格进一步估算耗时。
 
@@ -46,7 +62,7 @@ Triton JIT 调用通过写入传入张量产生结果。call.returns 为 null，
 在原来的 A2 镜像中，使用开启 --capture-controls 的采集产物生成 v2 用例。下面的回放命令只读取阶段目录内的 cases.json 和 tensor_values.json。
 
 ```bash
-python3 ../op-model/op_model/replay.py "$d" --triton-only --verify-triton
+op-model replay "$d" --device npu --triton-only --verify-triton
 ```
 
 从本地安装的 vLLM 和 vLLM Ascend 包发现 JIT 入口，校验参数名与源码摘要。请使用可信的用例和相同的 vLLM Ascend 环境。--verify-triton 要求每个已执行用例的同步区间恰好存在一条同名设备记录，输出 replay_triton.json 和 profile_triton.json。按 --case-id 筛选时使用 replay_selected.json 和 profile_selected.json。
@@ -69,9 +85,27 @@ python3 ../op-model/op_model/replay.py "$d" --triton-only --verify-triton
 使用可信输入和匹配的运行环境。生成 v2 用例后执行以下验收命令。
 
 ```bash
-python3 ../op-model/op_model/replay.py "$d" --verify-device
+op-model replay "$d" --device npu --verify-device
 python3 -m examples.check_replay "$d"
 python3 -m examples.check_discovery "$d"
 ```
 
 OP-Model 在本地 dispatcher 中解析精确重载并检查采集到的 schema。JIT 入口来自已安装包，验证实现类型、源码和编译产物。CPU 锁页属性和已观测的底层连续张量形状用于恢复传输和切片路径。discovery.json 按原始图调用逐一比较设备 Kernel 名称及次序。其他设备、结构操作、无可关联设备任务和通信代理单独记录。对比只覆盖当前执行路径，不能证明内容数值、设备耗时或其他编译变体一致。
+
+## 大尺寸控制输入与整数数据
+
+`--capture-controls` 默认限制单个控制张量 4 MiB，每次采集 512 MiB。可按实际请求增大 `--control-limit-mib` 和 `--control-budget-mib`，例如分别指定 128 和 2048。这些值约束未压缩的控制输入快照，保存前请预留设备内存。超限时仍记录缺失原因。控制图只应在可信环境中使用。
+
+调度器依据注册参数和调用 Schema 为 int32 权重以及带权重尺度和激活尺度的 int32 累加结果记录 `data_role`。这些数据由 OP-Model 重建。索引、路由和位置张量没有该标记，仍需受约束的值。对 Triton 特化，若 TTIR 证明某个输入仅写入且没有被读取的同存储别名，采集结束前丢弃该输入的临时副本。不能由此推断输出 Shape 一定出现在 CANN CSV 中。
+
+完成带 `--verify-device` 的 NPU 回放后，可用 `op-model align execution_graph.json /path/to/replay -o alignment.json` 按原调用检查 Kernel 名称、顺序及 Shape。对使用 `--case-id` 或 `--op` 的筛选回放追加 `--selected`。
+
+## Kernel 输入输出的证据来源
+
+`device_graph.nodes[].device` 始终保留原始设备记录。若可核验，`io.input`、`io.output` 提供按张量角色排列的 Shape，`io.evidence` 记录证据。Trace View 实际执行流的 Kernel 详情用 `inputs`、`outputs` 显示核验结果，`shape_source` 标注来源，`profiler_inputs` 和 `profiler_outputs` 供核对原始列。空列表 `[]` 表示零个输出，`null` 表示未知，`[""]` 表示一个标量。
+
+- `cann_opp` 仅适用于缺少输出记录的设备任务。在采集机上读取实际 SoC 对应的 OPP 注册信息，核对输入 dtype 和格式。注册信息没有输出声明且全部二进制变体明确声明零输出时，记录空列表、变体数和配置文件摘要。遇到设备不明、配置冲突、缺少文件等情况保留未知。需要在配置好 `ASCEND_OPP_PATH` 的采集环境生成执行图。
+- `triton_ttir` 根据编译特化的直接指针访问和本次启动的张量形状判断角色。读写参数同时出现在输入和输出中，未访问的参数仅保留在启动记录中。输出是写入目标的张量 Shape，不能据此推断有效写入元素数。间接写入、特化信息不全或一个启动对应多个 Kernel 时保留原始设备记录。
+- `kernel_details.csv` 表示直接读取设备侧记录。即使读写角色与原始列不同，也不会修改底层 CSV、设备节点原始字段或事件时间。
+
+使用 OP-Model 回放时让采集环境中的 `model_trace` 可导入。回放进程独立读取 OPP 声明，离线 `op-model align` 核验两侧证据。验收时分别查看原始 Shape 完整匹配数 `complete_shape_match` 和补充证据后的匹配数 `semantic_shape_match`。

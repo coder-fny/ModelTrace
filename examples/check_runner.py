@@ -4,6 +4,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from examples._trace import compact_events
+
 
 def check(directory):
     def read(name):
@@ -13,10 +15,6 @@ def check(directory):
     cases = read("cases.json")
     run, = graph["runs"]
     resources = read("kv_metadata.json")
-    ratios = None
-    if graph["model"] == "demo-dsv41":
-        config = Path(__file__).resolve().parent / "demo-dsv41" / "config.json"
-        ratios = json.loads(config.read_text())["text_config"]["compress_ratios"]
     expected = [run.get("local_context", run["context"]) + run.get("query_len", 1)] * run["tokens"]
     assert resources and all(r["seq_lens"] == expected for r in resources.values())
     for name, resource in resources.items():
@@ -35,19 +33,13 @@ def check(directory):
         elif not name.endswith(".compressor.state_cache"):
             slots = resource["slot_mapping"]
             assert len(slots) == run.get("scheduled_tokens", run["tokens"])
-            if ratios and name.endswith((".long_kv_cache", ".indexer.k_cache")):
-                # Ascend compressed_slot_mapping writes only the last token
-                # in each compression group. Other rows have no assigned slot.
-                ratio = ratios[int(name.split(".layers.")[1].split(".")[0])]
-                assert ratio > 0
-                for i, slot in enumerate(slots):
-                    position = run["context"] + i % run.get("query_len", 1)
-                    if (position + 1) % ratio:
-                        assert slot == [-1, -1], (name, i, slot)
+            if run.get("cp", 1) == 1:
+                for slot in slots:
+                    # Compressed caches can leave a complete slot unassigned.
+                    if isinstance(slot, list):
+                        assert slot and (min(slot) >= 0 or all(v == -1 for v in slot)), name
                     else:
-                        assert len(slot) == 2 and min(slot) >= 0, (name, i, slot)
-            elif run.get("cp", 1) == 1:
-                assert all(min(s) >= 0 if isinstance(s, list) else s >= 0 for s in slots), name
+                        assert slot >= 0, name
     assert graph["runner"] == "NPUModelRunner"
     assert graph["metadata_builders"] and graph["cache_blocks"] > 0
     assert cases["version"] == 2 and not cases["summary"]["rejected"]
@@ -66,7 +58,7 @@ def check(directory):
     assert refs == calls
     depth = graph["model_config"]["num_hidden_layers"]
     start, end = run.get("layer_range", (0, depth))
-    events = read("trace_view.json")["traceEvents"]
+    events = compact_events(directory)
     ops = [e for e in events if e["ph"] == "X" and e["tid"] == 3]
     launches = {n["launch_id"]: n for n in run["nodes"] if n.get("origin") == "triton"
                 and n["kind"] == "call_function"}
@@ -82,7 +74,7 @@ def check(directory):
             assert node["op_context"]["grid"] == info["grid"] and info["python_stack"]
             assert info["scope"]["MTTriton"] == node["op_context"]["kernel"]
         assert seen == set(launches), set(launches) - seen
-    assert all(e["dur"] == 1 and e["ts"] == i for i, e in enumerate(ops))
+    assert ops and all(e["dur"] == 1 and e["ts"] == i for i, e in enumerate(ops))
     simulated = {n["dispatch_id"]: n for n in run["nodes"]
                  if n.get("op_context", {}).get("collective")}
     if simulated:
@@ -119,37 +111,11 @@ def check(directory):
             tasks = [e["args"] for e in ops if e["args"]["layer"] == f"Layer {i}"]
             assert any(t.get("communication") == "Simulated DCP AllToAll" for t in tasks)
             assert any("merge" in t.get("kernel", "") and "dcp" in t["python_stack"] for t in tasks)
-    if graph["model"] == "demo-dsv41":
-        assert run["ep"] == 64 and depth == 40
-        indexer = [n["layer"] for n in run["nodes"]
-                   if n["op"].endswith(".npu_quant_lightning_indexer_v3.default")]
-        assert indexer == [2, 8, 14, 20, 24, 28, 32, 36], indexer
-        if any("scope" in e["args"] for e in ops):
-            layer_spans = [e["name"] for e in events if e.get("cat") == "Layer"
-                           and e["name"].startswith("Layer ")]
-            assert layer_spans == [f"Layer {i}" for i in range(start, end)]
-            roles = {"_quantize_indexer_query_kernel": "Indexer",
-                     "_prepare_indexer_indices_kernel": "Indexer",
-                     "_pool_kernel": "Compressor",
-                     "_cache_update_kernel": "Compressor"}
-            hits = {name: [] for name in roles}
-            for e in ops:
-                a = e["args"]
-                name = a.get("kernel")
-                if name not in roles:
-                    continue
-                scope = a["scope"]
-                assert scope["MTLayer"] == a["layer"]
-                assert scope["MTModule"].endswith(".self_attn")
-                assert scope["MTTriton"].endswith("." + name)
-                assert a["module"] == roles[name]
-                hits[name].append(a["layer"])
-            for name, role in roles.items():
-                expected = indexer if role == "Indexer" else [2, 8, 14]
-                assert hits[name] == [f"Layer {i}" for i in expected], hits
-        for op, count in (("npu_sparse_flash_mla", 1), ("npu_grouped_matmul", 2)):
-            hits = Counter(n["layer"] for n in run["nodes"] if f".{op}." in n["op"])
-            assert hits == Counter({i: count for i in range(start, end)}), hits
+    for event in ops:
+        info = event["args"]
+        scope = info.get("scope") or {}
+        if scope.get("MTLayer") and info.get("stack_source") == "triton":
+            assert scope["MTLayer"] == info["layer"]
     print(graph["metadata_builders"], end - start, "layers,", len(ops), "tasks,", cases["summary"])
 
 

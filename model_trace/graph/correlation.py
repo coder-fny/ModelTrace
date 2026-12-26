@@ -10,14 +10,16 @@ def summarize(data, trace):
     events = trace if isinstance(trace, list) else trace["traceEvents"]
     nodes = data["nodes"]
     host, starts, ends, kernels = {}, {}, {}, []
-    device_flows = {}
+    device_flows, launch_times = {}, {}
     acl_launches = {}
     scopes = {"MTLayer": [], "MTModule": [], "MTTriton": [], "MTCommunication": [], "MTControl": [], "MTNative": [], "MTEntry": []}
     for e in events:
         if e.get("cat") == "HostToDevice" and e["ph"] == "f":
             device_flows[(e["pid"], e["tid"], e["ts"])] = e["id"]
+        if e.get("cat") == "HostToDevice" and e["ph"] == "s":
+            launch_times.setdefault(e["id"], set()).add(Decimal(str(e["ts"])))
         if e.get("cat") == "async_npu" and e["ph"] in ("s", "f"):
-            (starts if e["ph"] == "s" else ends)[e["id"]] = e
+            (starts if e["ph"] == "s" else ends).setdefault(e["id"], []).append(e)
         if e["ph"] != "X":
             continue
         if e["name"] == "Node@launch" or e["name"].startswith("AscendCL@aclrtLaunchKernel"):
@@ -44,7 +46,30 @@ def summarize(data, trace):
     def key(e):
         return e["pid"], e["tid"], e["ts"]
 
-    sources = {key(end): starts[i] for i, end in ends.items() if i in starts}
+    sources = {}
+    for flow, targets in ends.items():
+        origins = starts.get(flow, ())
+        if len(origins) == len(targets) == 1:
+            sources[key(targets[0])] = origins[0]
+        elif len(origins) == len(targets):
+            # async_npu IDs can be device timestamps shared by concurrent streams.
+            # Accept only a unique assignment: each enqueue must precede its
+            # own HostToDevice launch. Never break ties by trace file order.
+            deadlines = [launch_times.get(device_flows.get(key(t)), set()) for t in targets]
+            if not all(len(d) == 1 for d in deadlines):
+                continue
+            ordered = sorted(zip(targets, deadlines), key=lambda pair: next(iter(pair[1])))
+            remaining = list(origins)
+            pairs = {}
+            for target, times in ordered:
+                deadline, = times
+                eligible = [s for s in remaining if Decimal(str(s["ts"])) <= deadline]
+                if len(eligible) != 1 or key(target) in pairs:
+                    break
+                pairs[key(target)] = eligible[0]
+                remaining.remove(eligible[0])
+            else:
+                sources.update(pairs)
     # One CANN launch can yield multiple tasks on different streams.
     # Only propagate a unique async source within the same profiler flow.
     def group(e):
@@ -71,7 +96,7 @@ def summarize(data, trace):
         for key_, rows in groups.items():
             rows.sort()
             ends = []
-            for start, duration, ident in rows:
+            for start, duration, _ in rows:
                 ends.append(max(ends[-1] if ends else float("-inf"), start+duration))
             result[key_] = (rows, ends)
         return result

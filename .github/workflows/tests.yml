@@ -24,6 +24,8 @@ jobs:
           model-trace run --help
           model-trace demo --output demo
           test -s demo/trace_view.json
+          test -s demo/execution_graph.json
+          test "$(ls -A demo | wc -l)" -eq 2
       - run: python -m unittest tests.test_forward tests.test_analysis tests.test_distribution -v
 
   cpu:

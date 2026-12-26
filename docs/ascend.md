@@ -1,14 +1,14 @@
 # A2 原生 Prefill、Decode 与 Trace View
 
-在已分配的 A2 容器中，从仓库根目录运行。已验证 Python 3.11、PyTorch 2.13.0+cpu、torch-npu 2.13.0.post1、vLLM 0.34.0 和 vLLM Ascend c105d408。依赖 Ascend 插件内部接口。使用独立进程，初始化单 rank HCCL 并占用可见设备 0。输出目录需为空。
+在已有的 Ascend 推理环境中，从仓库根目录运行。请使用版本匹配的 PyTorch、torch-npu、vLLM 和 vLLM Ascend。采集依赖 Ascend 插件内部接口。使用独立进程，初始化单 rank HCCL 并占用可见设备 0。输出目录需为空。
 
 ```bash
 export OMP_NUM_THREADS=1 HF_HUB_OFFLINE=1
 python3 -m model_trace.native --model examples/demo-qwen2 --parallel examples/single.json \
-  --tokens 4 --context 128 --artifacts outputs/a2 --output outputs/a2.json
+  --tokens 4 --context 128 --output outputs/a2
 ```
 
-在 MindStudio Insight 或 Chrome Tracing 中打开 `outputs/a2.json`。采集文件保存在 `outputs/a2`，可用于离线重建。
+在 MindStudio Insight 或 Chrome Tracing 中打开 `outputs/a2/trace_view.json`。同目录的 `execution_graph.json` 供下游生成用例。以下涉及 `--artifacts` 的步骤专供保留原始资料的调试工作流使用。
 
 ## 从 vLLM 启动命令采集
 
@@ -17,7 +17,7 @@ python3 -m model_trace.native --model examples/demo-qwen2 --parallel examples/si
 ```bash
 python3 -m model_trace.native \
   --serve-command 'vllm serve examples/demo-qwen2 --tensor-parallel-size 1' \
-  --phase decode --batch-size 4 --context 129 --output qwen2.json
+  --phase decode --batch-size 4 --context 129 --output outputs/qwen2
 ```
 
 ### DSV4.1 Flash EP64
@@ -52,16 +52,16 @@ done
 
 - 用当前安装的 vLLM `ServeSubcommand` 注册原生参数、解析并校验，再调用 `EngineArgs.from_cli_args`。不调用 serve 的启动函数。端口、API、工具调用等前端选项不参与模型前向。
 - 开启专家并行时 EP = TP × DP。目标 `--rank` 是 DP 序号，优先于启动命令中的 DP rank 或起始 rank。另可指定 `--tp-rank` 和 `--pp-rank`。DCP rank 取 TP rank 对 DCP 取余。使用 Ascend 的 `additional_config` 读取 `enable_flashcomm1` 和 `enable_force_eplb`。
-- 保留命令中的引擎参数，包括混合精度、块长、模型长度和调度上限。批量与序列长度另行指定。超过上限的一步请求会报错，不自动拆分。单卡覆盖项包括物理 DP、dummy 加载、仅文本模式和跳过 tokenizer 初始化。保留命令的 eager、前缀缓存和通信后端选项。日志与执行图的 `runs[0].serve_overrides` 记录实际覆盖值。资源规划沿用单卡 2 GiB KV 预算，服务端显存利用率不决定采集预算。
+- 保留命令中的引擎参数，包括混合精度、块长、模型长度和调度上限。批量与序列长度另行指定。超过上限的一步请求会报错，不自动拆分。单卡覆盖项包括物理 DP、dummy 加载、仅文本模式和跳过 tokenizer 初始化。保留命令的 eager、前缀缓存和通信后端选项。日志只列出被覆盖的参数名。执行图的 `runs[0].serve_overrides` 记录覆盖值，模型路径只记录目录名。若 vLLM 启动参数显式设置了 `--kv-cache-memory-bytes`，按指定字节数规划，容量不足时由 vLLM 报错。未指定时单卡 KV 预算以 2 GiB 为下限。支持分组容量计算的 vLLM 版本会按当前 PP 阶段容纳一条最大长度请求及保留块所需的空间上调预算。旧版缺少分组计算接口时沿用 2 GiB。实际预算记录在每个 run 的 `kv_cache_budget_bytes`。
 - 当前仅执行一次前向。不支持推测解码、跨实例 KV 传输、异步调度、动态 EPLB 或 PCP。实际可用的模型、量化与插件由采集镜像决定。仅模拟通信时各副本具有相同的局部请求形状，无法反映真实跨卡负载差异。
 
 ## 从模型配置生成 Chrome 设备时间轴
 
-在已安装 vLLM Ascend 及自定义算子的 A2 环境执行。原生入口默认输出单个 `trace_view.json`，上方显示实测执行流，下方显示逐层理想数据流。在 `chrome://tracing` 点 Load，选择文件。每个阶段默认只执行一次 Forward。并发版的 Kernel 行数随实测峰值变化，紧凑版显示四行。Layers 标出各层的范围，Modules 标出连续的模块区间，Operators 展示 PyTorch 或 Triton 调用，Kernels 按设备顺序等宽紧排。同一次调用的连续任务共用一个 Operator 区间。模块归属由执行图中的模块路径、算子和输入来源推断，跨层时重新分段。横轴只表示顺序，不能读作耗时。点击算子，在 Details 的 Args 中查看带 bs 的逻辑 Shape（inputs、outputs）及本次采集值（inputs_actual、outputs_actual）。bs 为本地批量。stream 保留原始流编号，order 表示本次采集中的全局任务顺序。
+在已安装 vLLM Ascend 及自定义算子的 A2 环境执行。原生入口默认输出 `execution_graph.json` 和 `trace_view.json`。后者上方显示实测执行流，下方显示逐层理想数据流。在 `chrome://tracing` 点 Load，选择文件。每个阶段默认只执行一次 Forward。并发版的 Kernel 行数随实测峰值变化，紧凑版显示四行。Layers 标出各层的范围，Modules 标出连续的模块区间，Operators 展示 PyTorch 或 Triton 调用，Kernels 按设备顺序等宽紧排。同一次调用的连续任务共用一个 Operator 区间。模块归属由执行图中的模块路径、算子和输入来源推断，跨层时重新分段。横轴只表示顺序，不能读作耗时。点击算子，在 Details 的 Args 中查看带 bs 的逻辑 Shape（inputs、outputs）及本次采集值（inputs_actual、outputs_actual）。bs 为本地批量。stream 保留原始流编号，order 表示本次采集中的全局任务顺序。
 
 ```bash
 python3 -m model_trace.native --model examples/demo-qwen2 --parallel examples/single.json
-python3 -m model_trace.native --model examples/demo --parallel examples/ep32.json --output moe.json
+python3 -m model_trace.native --model examples/demo --parallel examples/ep32.json --output outputs/moe-single
 python3 -m model_trace.native --model examples/demo-dsv2-lite --parallel examples/dcp2.json --context 1024 --artifacts captures/r0 --output r0.json
 python3 -m model_trace.native --model examples/demo-dsv2-lite --parallel examples/dcp2-rank1.json --context 1024 --artifacts captures/r1 --output r1.json
 for rank in r0 r1
@@ -90,7 +90,7 @@ python3 -m model_trace.trace_view captures/p captures/d --output pd.json
 
 
 1. 用 EngineArgs 创建配置，NPUWorker 初始化单卡运行时，vLLM 注册表选择模型和原生 Forward。
-2. 从 worker 读取 KV 规格及可用布局，按引擎的 layout、group、cache 规划流程为 KV 提供 2 GiB 预算。worker.initialize_from_config 初始化缓存和各组 MetadataBuilder。
+2. 从 worker 读取 KV 规格及可用布局，按引擎的 layout、group、cache 规划流程确定当前阶段的 KV 预算。worker.initialize_from_config 初始化缓存和各组 MetadataBuilder。
 3. 使用原生 KVCacheManager 分配块，构造一次 SchedulerOutput，按请求调度完整 prompt 或一个 decode token。NPUModelRunner.execute_model 生成设备输入、槽位和 Attention 元数据。kv_metadata.json 保存 Forward 中观察到的长度和槽位。捕获包括 Runner 准备阶段的设备工作，未执行历史 prefill，KV 内容不代表真实 prompt。
 4. 自定义复合算子经 PyTorch dispatcher 调用。注册时为其原始实现添加观测范围，在内部重新启用 TorchDispatchMode，外层包装不重复计数。CANN profiler 采集设备任务。
 5. 单进程物理 HCCL 初始化后，Runner 构造前注册逻辑组。TP 使用对称副本。启用 EP 时 ep=tp×dp，省略 dp 时由 ep/tp 推导。rank 为 DP 序号，ep_rank=rank×tp+tp_rank。EP 沿用 Ascend 的策略选择，仅模拟集合通信或 MC2 收发。门控和专家计算由上游执行。执行图中的 group_rows 来自实际 GMM group_list，底层缓冲区可能有未使用的行。
@@ -104,26 +104,18 @@ DSV4.1 的 Decoder Replay 会用 CPU AllReduce 汇总各 DP rank 的压缩标志
 
 ### 原生 Decode Context Parallel
 
-[DeepSeek-V2-Lite 配置来源](https://modelscope.cn/models/deepseek-ai/DeepSeek-V2-Lite/resolve/master/config.json)。dcp 和 dcp_rank 分别是 cp 和 cp_rank 的别名。未开启 PCP 时 dcp 必须整除 tp，dcp_rank 由 tp_rank % dcp 决定。旧版手动缩短历史长度的 CP 路径已移除。当前验证范围是镜像 c105d408 的 MLA 单步解码。Qwen3.5-35B-A3B 在 TP4 DCP2 下被 Ascend 的 GQA 校验拒绝。
+[DeepSeek-V2-Lite 配置来源](https://modelscope.cn/models/deepseek-ai/DeepSeek-V2-Lite/resolve/master/config.json)。dcp 和 dcp_rank 分别是 cp 和 cp_rank 的别名。未开启 PCP 时 dcp 必须整除 tp，dcp_rank 由 tp_rank % dcp 决定。旧版手动缩短历史长度的 CP 路径已移除。这里以 MLA 单步解码为例，DCP 还需要满足当前后端对注意力头数和切分方式的限制。
 
 - 原生 KVCacheManager 接收 dcp_world_size，保留全局请求长度和位置。AscendMlaDCPMetadataBuilder 生成交错分片和写入槽位。两个 rank 分别采集，单卡 AllToAll 将发往当前 rank 的切片作为各个对称发送方的贡献。仅替代逻辑通信组的同步等分交换。没有真实跨卡传输或真实对端的数据。
-- 关闭算子捕获钩子、保留 profiler 和相同虚拟通信后，rank 0 的设备任务名称与顺序逐项一致。检查脚本核对两侧历史长度之和、唯一写入位置、每层 LSE 与合并任务，并不验证推理数值。
+- 分别核对各 Rank 的历史长度、唯一写入位置、每层 LSE 和合并任务。单卡模拟无法验证跨卡推理数值。
 
-- 未指定 --artifacts 时只保留最终 JSON。指定后另存执行图与原始采集，供 OP-Model 联调。可用 `python3 -m model_trace.trace_view 目录1 目录2 --output trace_view.json` 离线合并多组采集。设备任务与外层算子可能多对一，无法推导的 Shape 标记为 unresolved。
+- 标准采集发布两个核心 JSON。显式传入 --artifacts 还会保留调试工作区，方便开发者检查原始采集。可用 `python3 -m model_trace.trace_view 目录1 目录2 --output trace_view.json` 离线合并多组采集。设备任务与外层算子可能多对一，无法推导的 Shape 标记为 unresolved。
 
 ## OP-Model 执行图 v1
 
-同一次原生 Forward 导出 `execution_graph.json`。将该目录复制到安装 OP-Model 的环境后执行以下命令。检查脚本只读取文件，使用 Python 标准库。
+标准采集后，使用 [OP-Model 接口](control-replay.md#两个文件的标准接口) 将 `execution_graph.json` 转为用例。权重与外部输入使用独立节点，调用的参数树、张量视图和写入目标遵循[执行图约定](execution-graph.md)。
 
-```sh
-op-model cases outputs/a2/execution_graph.json --version 2 -o outputs/a2/cases.json
-python3 -m examples.check_ascend_cases outputs/a2
-```
-
-- `capture_method=torch_dispatch`，节点来源为 `ascend_dispatch`。输入在调用前保存，返回视图在调用后保存。节点的 `dispatch_id` 对应同次 `dispatch.json` 的标记编号。图中外层调用与设备任务可能一对多，也可能没有设备任务。
-- 权重和外部输入有独立节点。张量身份、底层存储、步幅、偏移、参数树、显式写入与返回树沿用[图 v1 约定](execution-graph.md)。同一存储的后续读取依赖最近的声明写入。没有导出张量内容。
-- Qwen2 的 Attention 按层读取实际 Decode 元数据和后端配置。Q/K/V 布局描述外层输入，缓存单独记录形状、分页表和槽位。vLLM 的 LayerName 保存为原始层名字符串。输出通过第 4 个输入写入，返回 null。隐式 KV 更新标在上下文中，未伪造参数边。
-- 联调检查逐条核对 OP-Model 引用、Attention 长度、层名、写入目标、后续依赖及设备任务。用例状态 needs_adapter 表示下游还需要独立执行适配器，structural 表示视图等结构操作。导出完整度与独立性能实测是不同的验收项。
+使用 `--artifacts` 保留调试目录后，可在同一目录生成 `cases.json`，再运行 `python -m examples.check_runner 目录`，核对调用引用、KV 元数据以及紧凑视图中的设备任务。检查脚本使用 `trace_compact.json`，标准导出的两份文件不包含完整调试环境。
 
 ## 层和模块归属
 
@@ -135,7 +127,7 @@ Chrome 的 Details 中，scope 保留匹配到的原始路径。对直接在 Att
 
 ## 换模型验证
 
-在同一台 A2 的同一镜像中测试了 [Qwen3.5-4B](https://modelscope.cn/models/Qwen/Qwen3.5-4B/resolve/master/config.json) 和 [Qwen3.5-35B-A3B](https://modelscope.cn/models/Qwen/Qwen3.5-35B-A3B/resolve/master/config.json) 的原始配置，每个示例目录仅含 config.json。两个模型均使用原生文本 Forward 和 BF16 dummy 权重，无需下载 tokenizer。使用新目录运行以下命令。
+以下示例用不同批量核对符号 Shape，再用 MoE 模型检查 TP 和 EP。请根据现有镜像选择受支持的模型和并行配置。
 
 ```bash
 python3 -m model_trace.native --model examples/demo-qwen35 --parallel examples/tp2.json \
@@ -149,14 +141,14 @@ op-model cases outputs/moe/execution_graph.json --version 2 -o outputs/moe/cases
 python3 -m examples.check_runner outputs/moe
 ```
 
-- 首轮在混合缓存的块大小选择处失败。入口现已按原生执行器顺序，在加载模型后调用平台的 update_block_size_for_backend。对具有 non_spec_state_indices_tensor 的循环状态，导出实际状态索引和 Runner 批次中的逻辑序列长度，不构造分页 KV 表。全注意力保留原生分页元数据。
+- 入口按原生执行器顺序，在加载模型后调用平台的 update_block_size_for_backend。对具有 non_spec_state_indices_tensor 的循环状态，导出实际状态索引和 Runner 批次中的逻辑序列长度，不构造分页 KV 表。全注意力保留原生分页元数据。
 - 模块发现以重复容器、子模块编号、深度和文本分支为依据。结合类名、模块路径和调用范围推导语义。新模型若含多个同等候选，入口会明确报错。仅验证了当前镜像的原生文本解码，未覆盖任意远程模型实现。
 - 在单卡 worker 初始化后临时注册 TP 和专家 TP 组，以对称副本模拟 AllReduce、AllGather 和 ReduceScatter。TP2 与 EP64 对应 DP32，专家按原生 EP 组分片。此处不模拟真实多机拓扑和通信带宽。进程退出前恢复原生组。
 - 单次采集按张量身份、存储视图、写目标和 Triton 参数传递批量轴，并保留已有算子规则。对融合调用的轴继承属于推断。仅有 Triton 参数时，Details 中的 triton_operands 不区分读写。未知或数据依赖维度可能保留采集值。第二次不同批量仅用于验证，运行时生成图无需两次采集。
 
 ## 分阶段采集与调用栈
 
-原生入口默认在 Chrome Trace 的算子 Details 展示 python_stack，按调用位置到入口的顺序记录文件、行号和函数。stack_source 为 dispatcher 或 triton，关联不到时显示 unavailable。一个 Python 调用可能启动多个设备任务，这些任务可以共享同一条栈。栈中不包含 C++ 内部函数或局部变量。execution_graph.json 中节点的 python_stack_id 引用顶层 python_stacks 表。分发 trace 前请检查栈中的本地路径。
+原生入口默认在 Chrome Trace 的算子 Details 展示 python_stack，按调用位置到入口的顺序记录文件、行号和函数。保留可识别的包内路径，其他源文件仅保留文件名。stack_source 为 dispatcher 或 triton，关联不到时显示 unavailable。一个 Python 调用可能启动多个设备任务，这些任务可以共享同一条栈。栈中不包含 C++ 内部函数或局部变量。execution_graph.json 中节点的 python_stack_id 引用顶层 python_stacks 表。分发 trace 前请检查栈中的本地路径。
 
 以下示例均使用 Qwen3.5-35B-A3B 的原生 decode、dummy 权重和虚拟 EP64。
 
@@ -185,7 +177,7 @@ Operator 详情保留调用参数和张量元数据。Kernel 详情从同次采�
 `profile_device.csv` 和 `replay.json`。生成 cases.json 后重新导出即可看到 case_id。
 
 ```bash
-python -m model_trace.trace_view capture --output capture/trace_view.json
+python -m model_trace.trace_view capture --compact --output capture/trace_compact.json
 python -m examples.check_kernel_shapes capture audit/off
 ```
 

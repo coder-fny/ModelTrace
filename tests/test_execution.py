@@ -8,7 +8,7 @@ import torch
 from examples.op_model import build
 from model_trace.cpu.capture import capture_forward
 from model_trace.graph.execution import Identities, encode, execution_graph
-from model_trace.cpu.report import render
+from model_trace.operators import cpu_trace
 
 
 class ExecutionTests(unittest.TestCase):
@@ -144,7 +144,6 @@ class ExecutionTests(unittest.TestCase):
         for index, node in enumerate(graph["runs"][0]["nodes"]):
             node["index"] = index
         graph["runs"] = graph["runs"][:1]
-        graph["runs"][0].update(parameter_bytes=0, estimates=dict(
-            matmul_flops=0, logical_kv_bytes=0, remote_activation_send_bytes=0))
         self.assertNotIn("graph_version", graph)
-        self.assertIn("aten.mm.default", render(graph))
+        ops = [e["args"]["operator"] for e in cpu_trace(graph)["traceEvents"] if e.get("cat") == "Operator"]
+        self.assertIn("aten.mm.default", ops)

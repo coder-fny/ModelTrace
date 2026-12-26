@@ -74,7 +74,7 @@ def verify(trace, intervals, graph):
         key = a["device_node"]
         n = expected[key]
         if (key in displayed or a["physical_stream"] != n["stream"] or a["kernel"] != n["name"]
-                or a["graph_node"] != n["operator_id"] or a["device"]["task"] != n["task_id"]):
+                or a.get("graph_node") != n["operator_id"] or a["device"]["task"] != n["task_id"]):
             raise ValueError(f"Invalid displayed kernel {key}")
         displayed[key] = e["ts"], e["ts"] + e["dur"]
         lanes[key] = e["tid"]
@@ -91,7 +91,7 @@ def verify(trace, intervals, graph):
                 linked=sum(bool(n["operator_id"]) for n in expected.values()))
 
 
-def generate(folder, baseline, profile, output):
+def align(folder, baseline, profile):
     case = load_case(folder)
     original = case["device_graph"]
     graph = build_graph(case, baseline)
@@ -110,12 +110,17 @@ def generate(folder, baseline, profile, output):
     trace["concurrency"] = stats
     trace["timing"] = ("Actual uses profiling.json kernel overlap and ModelTrace annotations. "
                        "Ideal uses recorded operator dependencies. Widths are not elapsed time.")
-    output.mkdir(parents=True, exist_ok=True)
-    (output / "concurrency.json").write_text(json.dumps(stats, indent=2))
-    tmp = output / "trace_view.json.tmp"
-    tmp.write_text(json.dumps(trace, ensure_ascii=False, allow_nan=False))
-    tmp.replace(output / "trace_view.json")
-    return stats
+    return trace, graph
+
+
+def generate(folder, baseline, profile, output):
+    """Convert an archived raw capture into the current two-file format."""
+    from model_trace.artifacts import execution_graph, publish
+    trace, device = align(folder, baseline, profile)
+    graph = execution_graph(folder)
+    graph["device_graph"] = device
+    publish(output, trace, graph)
+    return trace["concurrency"]
 
 
 def main():

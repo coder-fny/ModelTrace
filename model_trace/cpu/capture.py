@@ -37,6 +37,7 @@ def _serialize(graph, model, schemas):
     params = model.named_parameters() if isinstance(model, torch.nn.Module) else ()
     names = {id(p): name for name, p in params}
     outputs, storage, owners, writers = {}, {}, {}, {}
+    devices = {}
     rows = []
     for node in graph.graph.nodes:
         missing = []
@@ -53,7 +54,10 @@ def _serialize(graph, model, schemas):
         for operand in tree_leaves((node.args, node.kwargs)):
             if not isinstance(operand, torch.fx.Node):
                 continue
-            inputs.append(dict(id=operand.name, tensor=outputs[operand]))
+            edge = dict(id=operand.name, tensor=outputs[operand])
+            if operand in devices:
+                edge["device_type"] = devices[operand]
+            inputs.append(edge)
             deps.append(operand.name)
             for key in storage[operand]:
                 if key in owners:
@@ -62,6 +66,8 @@ def _serialize(graph, model, schemas):
                 if key in writers:
                     deps.append(writers[key])
 
+        if isinstance(value, torch.Tensor):
+            devices[node] = value.device.type
         outputs[node] = ids.metadata(value, missing)
         storage[node] = _storages(value)
         op = str(node.target)

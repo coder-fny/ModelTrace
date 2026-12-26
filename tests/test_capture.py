@@ -1,13 +1,12 @@
 """Trace live PyTorch modules without installing vLLM."""
 import json
 import unittest
-from types import SimpleNamespace
 
 import torch
 from torch._subclasses.fake_tensor import FakeTensorMode
 
 from model_trace.cpu.capture import capture_forward
-from model_trace.cpu.report import analyze, render
+from model_trace.operators import cpu_trace
 from model_trace.cpu.experts import Experts
 from model_trace.parallel.routing import routing
 
@@ -43,6 +42,7 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(mm["weights"][0]["name"], "proj.weight")
         self.assertEqual(mm["weights"][0]["storage"]["shape"], [12, 8])
         self.assertEqual(mm["inputs"][1]["tensor"]["shape"], [8, 12])
+        self.assertEqual([e["device_type"] for e in mm["inputs"]], ["cpu", "cpu"])
         self.assertEqual([i["tensor"]["shape"] for i in nodes[-1]["inputs"]],
                          [[4, 8], [4, 4]])
         self.assertTrue(any(isinstance(n["output"], list) for n in nodes))
@@ -50,11 +50,9 @@ class CaptureTests(unittest.TestCase):
             n["origin"] = "cpu_fx"
         case = dict(nodes=nodes, route={}, tokens=4, context=8, ep=1, dp=1,
                     global_batch=4, rank=0, parameter_bytes=1408)
-        hf = SimpleNamespace(hidden_size=8, num_attention_heads=2,
-                             num_hidden_layers=1, num_key_value_heads=1)
-        analyze(case, hf, 4)
-        self.assertEqual(case["estimates"]["matmul_flops"], 768)
-        self.assertIn("aten.mm.default", render(dict(model="Tiny", vllm="N/A", runs=[case])))
+        trace = cpu_trace(dict(model="Tiny", runs=[case]))
+        ops = [e["args"]["operator"] for e in trace["traceEvents"] if e.get("cat") == "Operator"]
+        self.assertIn("aten.mm.default", ops)
 
     def test_real_parameters(self):
         ids = torch.arange(4)

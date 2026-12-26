@@ -1,8 +1,8 @@
 """Generate a synthetic, offline fork/join example with the real Trace View exporter."""
 import argparse
-import json
 from pathlib import Path
 
+from model_trace.artifacts import output_dir, publish
 from model_trace.view.compare import compare
 from model_trace.device_graph import build_graph
 
@@ -18,14 +18,16 @@ def synthetic_case():
         ("add.Tensor", "Add", 0, 4, 1, [1, 2]),
         ("mul.Tensor", "Mul", 0, 5, 1, [4, 3]),
     ]
-    tensor = dict(shape=[4, 8], dtype="float32", stride=[8, 1])
+    tensor = dict(shape=[4, 8], dtype="float32", stride=[8, 1], storage_offset=0, layout="strided")
     for i, (name, kernel, stream, start, duration, parents) in enumerate(steps):
         op = "aten." + name
         deps = [f"op{j}" for j in parents]
-        inputs = [dict(id=src, tensor=dict(tensor, tensor_id=src)) for src in deps or ["input"]]
-        out = dict(tensor, tensor_id=f"op{i}")
-        calls[i] = dict(id=f"op{i}", op=op, inputs=inputs, output=out, deps=deps,
-                        call=dict(args=[dict(edge=j) for j in range(len(inputs))], kwargs={}, writes=[]))
+        inputs = [dict(id=src, tensor=dict(tensor, tensor_id=src, storage_id=src)) for src in deps or ["input"]]
+        out = dict(tensor, tensor_id=f"op{i}", storage_id=f"op{i}")
+        calls[i] = dict(id=f"op{i}", op=op, kind="call_function", origin="synthetic",
+                        inputs=inputs, output=out, deps=deps, module="layers.0.mlp", layer=0,
+                        call=dict(args=[dict(edge=j) for j in range(len(inputs))], kwargs={},
+                                  returns=dict(kind="output", path=[]), writes=[]))
         nodes.append(dict(id=i, op=op, layer="Layer 0", module="layers.0.mlp", inputs=inputs,
                           output=out, weights=[], deps=parents))
         device = dict(name=kernel, stream=stream, start=start, duration_us=duration, task=i,
@@ -38,8 +40,8 @@ def synthetic_case():
     return case
 
 
-def demo_trace():
-    trace = compare([synthetic_case()])
+def demo_trace(case=None):
+    trace = compare([case or synthetic_case()])
     trace.update(synthetic=True, timing="Synthetic operator example. No recorded device events or latency.")
     for event in trace["traceEvents"]:
         if event.get("cat") == "NPU":
@@ -47,24 +49,31 @@ def demo_trace():
     return trace
 
 
+def demo_graph(case):
+    calls = case["flow_calls"]
+    schemas = {}
+    for call in calls:
+        args = [dict(name="self")]
+        if len(call["inputs"]) == 2:
+            args.append(dict(name="other"))
+        if call["op"] == "aten.add.Tensor":
+            args.append(dict(name="alpha", kwarg_only=True, default=1))
+        schemas[call["op"]] = dict(op=call["op"], arguments=args)
+    run = dict(tokens=case["tokens"], context=0, rank=0, dp=1, ep=1, nodes=calls)
+    return dict(graph_version=1, synthetic=True, model=case["model"], phase="example",
+                capture_method="synthetic", schema_table=schemas, runs=[run], device_graph=case["device_graph"])
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="model-trace demo", description=__doc__)
-    parser.add_argument("--output", type=Path, default=Path("trace_view.json"),
-                        help="New JSON file or directory for trace_view.json")
+    parser.add_argument("--output", type=Path, default=Path("outputs/demo"))
     args = parser.parse_args(argv)
-    path = args.output
-    if path.is_dir() or not path.suffix:
-        path = path / "trace_view.json"
-    if path.suffix != ".json":
-        parser.error("expected a .json file or directory")
-    path.parent.mkdir(exist_ok=True, parents=True)
-    payload = json.dumps(demo_trace(), ensure_ascii=False).encode()
     try:
-        with path.open("xb") as out:
-            out.write(payload)
-    except FileExistsError:
-        parser.error(f"{path} already exists, choose a new output")
-    print(path)
+        root = output_dir(args.output)
+    except ValueError as exc:
+        parser.error(str(exc))
+    case = synthetic_case()
+    publish(root, demo_trace(case), demo_graph(case))
 
 
 if __name__ == "__main__":

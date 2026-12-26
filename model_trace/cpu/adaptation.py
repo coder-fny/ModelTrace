@@ -106,18 +106,16 @@ def validate(op, candidate, recipe, dtype):
 
 class Adaptation(ExitStack):
     """Keep registrations local to a single offline tracing session."""
-    def __init__(self, output, limit=4, rules=None):
+    def __init__(self, *, limit=4, rules=None):
         super().__init__()
-        self.output = Path(output)
         self.limit = limit
         self.verified = {}
         self.history = []
         self.rules = json.loads(Path(rules).read_text(encoding="utf8")) if rules else {}
+        if isinstance(self.rules, dict) and "graph_version" in self.rules:
+            self.rules = self.rules.get("coverage", {}).get("verified_rules")
         if not isinstance(self.rules, dict):
             raise ValueError("Expected an operator-to-rule JSON object")
-
-    def save(self, name, obj):
-        (self.output / name).write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf8")
 
     def execute(self, forward):
         while True:
@@ -134,15 +132,11 @@ class Adaptation(ExitStack):
                     self.install(failure, info, entry)
                 except Exception as rejected:
                     entry["reason"] = str(rejected)
-                    self.save("adaptation.json", self.history)
                     raise error from rejected
-                self.save("adaptation.json", self.history)
                 continue
             for e in self.history:
                 if e["status"] == "registered":
                     e["status"] = "forward_passed"
-            self.save("adaptation.json", self.history)
-            self.save("verified_rules.json", self.verified)
             return graph
 
     def install(self, failure, info, entry):

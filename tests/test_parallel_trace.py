@@ -43,8 +43,18 @@ class ParallelTraceTest(unittest.TestCase):
             for _ in range(2):
                 x = x + 1
         self.assertEqual(len(rec.stacks), 1)
-        self.assertIn("in test_stack", next(iter(rec.stacks)))
+        stack = next(iter(rec.stacks))
+        self.assertIn("test_parallel_trace.py:", stack)
+        self.assertIn("in test_stack", stack)
+        self.assertNotIn(__file__, stack)
         self.assertEqual([n["python_stack_id"] for n in rec.graph_nodes if "python_stack_id" in n], [0, 0])
+
+    def test_stack_paths(self):
+        from model_trace.recording.dispatch import _stack_file
+        name = "package/attention/mla_v1.py"
+        self.assertEqual(_stack_file("checkout/" + name, "package.attention"), name)
+        self.assertEqual(_stack_file("env/site-packages/" + name, None), name)
+        self.assertEqual(_stack_file("checkout/" + name, None), "mla_v1.py")
 
     def test_partition(self):
         for invalid in (dict(cp=2), dict(tp=4, cp=2, tp_rank=1, cp_rank=0)):
