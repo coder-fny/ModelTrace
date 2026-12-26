@@ -1,0 +1,656 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3200" height="6060" viewBox="0 0 3200 6060" role="img" aria-labelledby="ttl dsc">
+<title id="ttl">ModelTrace 架构与执行流程</title><desc id="dsc">从 vLLM 启动参数和单个推理场景，到 Ascend 原生执行、采集、Kernel 对齐及两个 JSON 文件。含 CPU 分支和下游验证实例。</desc>
+<defs><linearGradient id="mast"><stop stop-color="#0B2242"/><stop offset="1" stop-color="#143961"/></linearGradient></defs>
+<g font-family="Arial, PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif">
+<rect x="0" y="0" width="3200" height="6060" rx="0" fill="#F1F6FB" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="0" y="0" width="3200" height="244" rx="0" fill="url(#mast)" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="83" y="64" width="63" height="17" rx="4" fill="#76DCCC" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="155" y="64" width="41" height="17" rx="4" fill="#F7FBFF" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="83" y="92" width="36" height="17" rx="4" fill="#8EBEFF" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="128" y="92" width="68" height="17" rx="4" fill="#F7FBFF" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="83" y="120" width="80" height="17" rx="4" fill="#76DCCC" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="172" y="120" width="24" height="17" rx="4" fill="#F7FBFF" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="232" y="133" font-size="92" font-weight="700" fill="#FFFFFF" text-anchor="start" letter-spacing="0">ModelTrace</text>
+<text x="810" y="131" font-size="70" font-weight="600" fill="#F5FAFF" text-anchor="start" letter-spacing="0">架构与执行流程</text>
+<text x="83" y="202" font-size="36" font-weight="400" fill="#D2E3F7" text-anchor="start" letter-spacing="0">从 vLLM 启动命令到单次推理的算子调用、张量依赖与 NPU Kernel 并发关系</text>
+<path d="M1890 44 L1890 205" stroke="#406086" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1960" y="63" width="32" height="26" rx="5" fill="#85B7FF" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="2010" y="86" font-size="31" font-weight="500" fill="#FFFFFF" text-anchor="start" letter-spacing="0">配置与采集</text>
+<rect x="2324" y="63" width="32" height="26" rx="5" fill="#56DBBE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="2374" y="86" font-size="31" font-weight="500" fill="#FFFFFF" text-anchor="start" letter-spacing="0">原生执行</text>
+<rect x="2680" y="63" width="32" height="26" rx="5" fill="#FFCE76" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="2730" y="86" font-size="31" font-weight="500" fill="#FFFFFF" text-anchor="start" letter-spacing="0">通信模拟</text>
+<rect x="1960" y="132" width="32" height="26" rx="5" fill="#C3AEFF" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="2010" y="155" font-size="31" font-weight="500" fill="#FFFFFF" text-anchor="start" letter-spacing="0">关联与校验</text>
+<rect x="2324" y="132" width="32" height="26" rx="5" fill="#D2E3F7" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="2374" y="155" font-size="31" font-weight="500" fill="#FFFFFF" text-anchor="start" letter-spacing="0">独立工具</text>
+<path d="M2683 144 L2745 144" stroke="#E4EDFF" stroke-width="3" stroke-dasharray="9 8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2733.0 151.2 L2745 144 L2733.0 136.8" stroke="#E4EDFF" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2766" y="155" font-size="31" font-weight="500" fill="#FFFFFF" text-anchor="start" letter-spacing="0">可选路径</text>
+<g id="stage-1"><title>配置入口与采集场景</title>
+<rect x="140" y="272" width="3020" height="504" rx="22" fill="#FFFFFF" stroke="#CBD9E7" stroke-width="2.4" stroke-dasharray="none"/>
+<rect x="140" y="292" width="9" height="47" rx="4" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<circle cx="80" cy="315" r="41" fill="#1353AE"/>
+<text x="80" y="327" font-size="34" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">01</text>
+<path d="M80 372 L80 794" stroke="#90A9C4" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M69.8 777.0 L80 794 L90.2 777.0" stroke="#90A9C4" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="181" y="330" font-size="43" font-weight="700" fill="#102744" text-anchor="start" letter-spacing="0">配置入口与采集场景</text>
+<text x="3118" y="327" font-size="25" font-weight="500" fill="#425B74" text-anchor="end" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">auto_trace.py   /   pipeline.py   /   native.py   /   engine/serve.py</text>
+<path d="M180 357 L3120 357" stroke="#D8E4EE" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="180" y="383" width="870" height="142" rx="15" fill="#EBF4FF" stroke="#A7C7F4" stroke-width="2.4" stroke-dasharray="none"/>
+<rect x="204" y="403" width="150" height="43" rx="8" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="279.0" y="433" font-size="25" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">标准入口</text>
+<text x="376" y="435" font-size="33" font-weight="700" fill="#102744" text-anchor="start" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">model-trace run</text>
+<text x="205" y="489" font-size="29" font-weight="450" fill="#203953" text-anchor="start" letter-spacing="0">--serve-file 读取一条已展开的 vllm serve 命令</text>
+<rect x="180" y="553" width="870" height="142" rx="15" fill="#EBF4FF" stroke="#A7C7F4" stroke-width="2.4" stroke-dasharray="none"/>
+<rect x="204" y="573" width="150" height="43" rx="8" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="279.0" y="603" font-size="25" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">单次采集</text>
+<text x="376" y="605" font-size="31" font-weight="650" fill="#102744" text-anchor="start" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">python -m model_trace.native</text>
+<text x="205" y="659" font-size="28" font-weight="450" fill="#203953" text-anchor="start" letter-spacing="0">支持命令文本、命令文件或模型目录 + 并行 JSON</text>
+<path d="M1062 453 L1118 453" stroke="#1353AE" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1102.0 462.6 L1118 453 L1102.0 443.4" stroke="#1353AE" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1062 623 L1118 623" stroke="#1353AE" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1102.0 632.6 L1118 623 L1102.0 613.4" stroke="#1353AE" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1130" y="383" width="888" height="312" rx="15" fill="#EBF4FF" stroke="#A7C7F4" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1159" y="430" font-size="34" font-weight="650" fill="#1353AE" text-anchor="start" letter-spacing="0">解析方式由输入决定</text>
+<text x="1159" y="480" font-size="28" font-weight="650" fill="#1353AE" text-anchor="start" letter-spacing="0">命令</text>
+<text x="1279" y="480" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">shlex → ServeSubcommand → EngineArgs</text>
+<text x="1279" y="522" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">复用 vLLM 参数校验，拒绝 Shell 表达式</text>
+<path d="M1159 550 L1988 550" stroke="#BDD3EE" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1159" y="597" font-size="28" font-weight="650" fill="#1353AE" text-anchor="start" letter-spacing="0">配置</text>
+<text x="1279" y="597" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">config.json + --parallel 指定逻辑拓扑</text>
+<text x="1279" y="639" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">engine_from_directory() 构造 EngineArgs</text>
+<text x="1159" y="678" font-size="25" font-weight="400" fill="#1353AE" text-anchor="start" letter-spacing="0">两条路径均使用 vLLM 解析的模型结构</text>
+<rect x="2090" y="383" width="1030" height="312" rx="15" fill="#F1F5FA" stroke="#BDCCDC" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="2118" y="430" font-size="34" font-weight="650" fill="#102744" text-anchor="start" letter-spacing="0">每次指定一个 Rank、一个阶段</text>
+<text x="2118" y="480" font-size="28" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">目标</text>
+<text x="2269" y="480" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">--device 物理卡  ·  --rank 逻辑 DP 编号</text>
+<text x="2118" y="526" font-size="28" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">请求数 B</text>
+<text x="2269" y="526" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">--batch-size 表示当前 Rank 的请求数量</text>
+<text x="2118" y="572" font-size="28" font-weight="650" fill="#006A5D" text-anchor="start" letter-spacing="0">Prefill</text>
+<text x="2269" y="572" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">--prompt-len L    历史为 0，调度 B × L 个 token</text>
+<text x="2118" y="618" font-size="28" font-weight="650" fill="#006A5D" text-anchor="start" letter-spacing="0">Decode</text>
+<text x="2269" y="618" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">--context K    已计算 K 个 token，每条追加 1 个</text>
+<text x="2118" y="669" font-size="27" font-weight="600" fill="#102744" text-anchor="start" letter-spacing="0">每个阶段独立采集，服务并发上限与实际请求数分开指定</text>
+<path d="M2079 540 L2031 540" stroke="#426080" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2047.0 530.4 L2031 540 L2047.0 549.6" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="185" y="749" font-size="29" font-weight="650" fill="#1353AE" text-anchor="start" letter-spacing="0">单步校验</text>
+<text x="356" y="749" font-size="29" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">请求数、序列长度与调度 token 数须满足引擎上限。投机解码、KV Transfer、动态 EPLB 和 Prefill CP 等不支持的配置会报错。</text>
+</g>
+<g id="stage-2"><title>单卡初始化、逻辑并行与 KV Cache</title>
+<rect x="140" y="808" width="3020" height="631" rx="22" fill="#FFFFFF" stroke="#CBD9E7" stroke-width="2.4" stroke-dasharray="none"/>
+<rect x="140" y="828" width="9" height="47" rx="4" fill="#006A5D" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<circle cx="80" cy="851" r="41" fill="#006A5D"/>
+<text x="80" y="863" font-size="34" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">02</text>
+<path d="M80 908 L80 1457" stroke="#90A9C4" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M69.8 1440.0 L80 1457 L90.2 1440.0" stroke="#90A9C4" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="181" y="866" font-size="43" font-weight="700" fill="#102744" text-anchor="start" letter-spacing="0">单卡初始化、逻辑并行与 KV Cache</text>
+<text x="3118" y="863" font-size="25" font-weight="500" fill="#425B74" text-anchor="end" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">engine/runner.py   /   parallel/{runtime,virtual,communication,pod}.py</text>
+<path d="M180 893 L3120 893" stroke="#D8E4EE" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="180" y="920" width="666" height="110" rx="15" fill="#E6F7F1" stroke="#88CFBA" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="513.0" y="963" font-size="32" font-weight="650" fill="#006A5D" text-anchor="middle" letter-spacing="0">single_device()</text>
+<text x="513.0" y="1004" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">占位权重 dummy · 物理 DP = 1</text>
+<rect x="912" y="920" width="664" height="110" rx="15" fill="#E6F7F1" stroke="#88CFBA" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1244.0" y="963" font-size="32" font-weight="650" fill="#006A5D" text-anchor="middle" letter-spacing="0">create_engine_config()</text>
+<text x="1244.0" y="1004" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">VllmConfig · 记录 serve_overrides</text>
+<rect x="1642" y="920" width="686" height="110" rx="15" fill="#E6F7F1" stroke="#88CFBA" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1985.0" y="963" font-size="32" font-weight="650" fill="#006A5D" text-anchor="middle" letter-spacing="0">NPUWorker</text>
+<text x="1985.0" y="1004" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">初始化单卡 HCCL · 安装逻辑组</text>
+<rect x="2394" y="920" width="726" height="110" rx="15" fill="#E6F7F1" stroke="#88CFBA" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="2757.0" y="963" font-size="32" font-weight="650" fill="#006A5D" text-anchor="middle" letter-spacing="0">worker.load_model()</text>
+<text x="2757.0" y="1004" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">原生模型类 · 量化配置 · 本地专家</text>
+<path d="M856 975 L901 975" stroke="#006A5D" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M885.0 984.6 L901 975 L885.0 965.4" stroke="#006A5D" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1586 975 L1631 975" stroke="#006A5D" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1615.0 984.6 L1631 975 L1615.0 965.4" stroke="#006A5D" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2338 975 L2383 975" stroke="#006A5D" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2367.0 984.6 L2383 975 L2367.0 965.4" stroke="#006A5D" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1985 1034 L1985 1056 L898 1056 L898 1074" stroke="#965009" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M890.8 1062.0 L898 1074 L905.2 1062.0" stroke="#965009" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2757 1034 L2757 1074" stroke="#006A5D" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2749.2 1061.0 L2757 1074 L2764.8 1061.0" stroke="#006A5D" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="180" y="1082" width="1436" height="244" rx="15" fill="#FFF4D9" stroke="#E8BC6C" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="207" y="1129" font-size="33" font-weight="650" fill="#965009" text-anchor="start" letter-spacing="0">逻辑通信组</text>
+<text x="1587" y="1127" font-size="27" font-weight="600" fill="#965009" text-anchor="end" letter-spacing="0">仅在本地模拟跨 Rank 交换</text>
+<text x="207" y="1179" font-size="27" font-weight="650" fill="#965009" text-anchor="start" letter-spacing="0">TP / DP / EP</text>
+<text x="443" y="1179" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">启用原生 EP 时，EP = TP × DP。EP Rank 由 DP 和 TP 编号计算</text>
+<text x="207" y="1221" font-size="27" font-weight="650" fill="#965009" text-anchor="start" letter-spacing="0">PP / DCP / SP</text>
+<text x="443" y="1221" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">TP 可被 DCP 整除。启用 MoE SP 时 SP = TP、PP = 1，调度量是 SP 的倍数</text>
+<text x="207" y="1263" font-size="27" font-weight="650" fill="#965009" text-anchor="start" letter-spacing="0">跨阶段输入</text>
+<text x="443" y="1263" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">PP 非首段通过 --pp-input 读取上一段 --pp-output 的中间张量</text>
+<text x="207" y="1305" font-size="27" font-weight="650" fill="#965009" text-anchor="start" letter-spacing="0">集合通信</text>
+<text x="443" y="1305" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">AllGather、ReduceScatter、AllReduce、AllToAll 等标为 [sim]</text>
+<rect x="1660" y="1082" width="1460" height="244" rx="15" fill="#E6F7F1" stroke="#88CFBA" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1687" y="1129" font-size="33" font-weight="650" fill="#006A5D" text-anchor="start" letter-spacing="0">vLLM 原生 KV 规划</text>
+<rect x="2863" y="1104" width="43" height="32" rx="6" fill="#168C79" stroke="#399783" stroke-width="2" stroke-dasharray="none"/>
+<rect x="2917" y="1104" width="43" height="32" rx="6" fill="#168C79" stroke="#399783" stroke-width="2" stroke-dasharray="none"/>
+<rect x="2971" y="1104" width="43" height="32" rx="6" fill="#76C3AE" stroke="#399783" stroke-width="2" stroke-dasharray="none"/>
+<rect x="3025" y="1104" width="43" height="32" rx="6" fill="#FFFFFF" stroke="#399783" stroke-width="2" stroke-dasharray="none"/>
+<text x="1687" y="1179" font-size="28" font-weight="650" fill="#006A5D" text-anchor="start" letter-spacing="0">规格</text>
+<text x="1864" y="1179" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">get_kv_cache_spec → 选择缓存布局与 block size</text>
+<text x="1687" y="1221" font-size="28" font-weight="650" fill="#006A5D" text-anchor="start" letter-spacing="0">分组</text>
+<text x="1864" y="1221" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">get_global_kv_cache_groups → 按缓存规格分组并校验预算</text>
+<text x="1687" y="1263" font-size="28" font-weight="650" fill="#006A5D" text-anchor="start" letter-spacing="0">分配</text>
+<text x="1864" y="1263" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">get_kv_cache_configs → worker.initialize_from_config</text>
+<text x="1687" y="1305" font-size="28" font-weight="650" fill="#006A5D" text-anchor="start" letter-spacing="0">复用</text>
+<text x="1864" y="1305" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">取得 worker.model_runner，后续各轮使用独立请求与 Profiler</text>
+<text x="182" y="1381" font-size="27" font-weight="650" fill="#965009" text-anchor="start" letter-spacing="0">通信分支</text>
+<text x="387" y="1381" font-size="27" font-weight="450" fill="#203953" text-anchor="start" letter-spacing="0">保留原生路由与本地专家计算。虚拟进程组在单卡上模拟集合通信，MC² 收发接口通过 Meta 推导张量规格。</text>
+</g>
+<g transform="translate(0 79)">
+<g id="stage-3"><title>采集轮次与原生 Forward</title>
+<rect x="140" y="1392" width="3020" height="635" rx="22" fill="#FFFFFF" stroke="#CBD9E7" stroke-width="2.4" stroke-dasharray="none"/>
+<rect x="140" y="1412" width="9" height="47" rx="4" fill="#006A5D" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<circle cx="80" cy="1435" r="41" fill="#006A5D"/>
+<text x="80" y="1447" font-size="34" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">03</text>
+<path d="M80 1492 L80 2045" stroke="#90A9C4" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M69.8 2028.0 L80 2045 L90.2 2028.0" stroke="#90A9C4" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="181" y="1450" font-size="43" font-weight="700" fill="#102744" text-anchor="start" letter-spacing="0">采集轮次与原生 Forward</text>
+<text x="3118" y="1447" font-size="25" font-weight="500" fill="#425B74" text-anchor="end" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">engine/runner.py   /   engine/scheduler.py   /   vendor.py</text>
+<path d="M180 1477 L3120 1477" stroke="#D8E4EE" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="180" y="1520" font-size="30" font-weight="650" fill="#102744" text-anchor="start" letter-spacing="0">标准 run</text>
+<text x="422" y="1520" font-size="29" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">Prefill 默认复用同一个 Runner，以下按执行顺序排列。Decode 或 --separate-runners 分进程运行，先采基线再发现入口。</text>
+<rect x="180" y="1547" width="899" height="151" rx="15" fill="#EBF4FF" stroke="#A7C7F4" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="206" y="1593" font-size="32" font-weight="650" fill="#1353AE" text-anchor="start" letter-spacing="0">①  入口发现    discovery</text>
+<text x="206" y="1638" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">在候选包内记录 MTNative 范围，查找未归属任务的入口</text>
+<text x="206" y="1680" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">vendor.plan 选出最内层入口，写入临时 native_plan.json</text>
+<rect x="1162" y="1547" width="924" height="151" rx="15" fill="#E6F7F1" stroke="#88CFBA" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1188" y="1593" font-size="32" font-weight="650" fill="#006A5D" text-anchor="start" letter-spacing="0">②  独立基线    baseline</text>
+<text x="1188" y="1638" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">--audit off 关闭语义采集，保留相同的通信模拟</text>
+<text x="1188" y="1680" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">Ascend Profiler 记录物理流、任务起点和持续时间</text>
+<rect x="2169" y="1547" width="951" height="151" rx="15" fill="#EBF4FF" stroke="#A7C7F4" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="2195" y="1593" font-size="32" font-weight="650" fill="#1353AE" text-anchor="start" letter-spacing="0">③  按计划补采    capture</text>
+<text x="2195" y="1638" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">入口计划非空时，增加 MTEntry 标记并捕获调用参数</text>
+<text x="2195" y="1680" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">计划为空时，直接使用发现轮的语义记录</text>
+<path d="M1092 1621 L1149 1621" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1133.0 1630.6 L1149 1621 L1133.0 1611.4" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2099 1621 L2156 1621" stroke="#426080" stroke-width="4" stroke-dasharray="8 8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2140.0 1630.6 L2156 1621 L2140.0 1611.4" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M625 1703 L625 1723" stroke="#006A5D" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1624 1703 L1624 1723" stroke="#006A5D" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2645 1703 L2645 1723" stroke="#006A5D" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M625 1723 L2645 1723" stroke="#006A5D" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1624" cy="1723" r="5" fill="#006A5D"/>
+<path d="M1624 1723 L1624 1742" stroke="#006A5D" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1616.8 1730.0 L1624 1742 L1631.2 1730.0" stroke="#006A5D" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="180" y="1748" width="2940" height="247" rx="14" fill="#F5FBF9" stroke="#B9DFD4" stroke-width="2" stroke-dasharray="none"/>
+<text x="206" y="1789" font-size="29" font-weight="650" fill="#006A5D" text-anchor="start" letter-spacing="0">每一轮均执行同一场景的单步推理</text>
+<text x="3090" y="1789" font-size="26" font-weight="450" fill="#425B74" text-anchor="end" letter-spacing="0">合成请求与调度输入   /   vLLM Ascend 原生模型执行   /   不进入连续服务或采样循环</text>
+<rect x="208" y="1810" width="366" height="103" rx="15" fill="#EBF4FF" stroke="#A7C7F4" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="391.0" y="1853" font-size="30" font-weight="650" fill="#1353AE" text-anchor="middle" letter-spacing="0">Request</text>
+<text x="391.0" y="1894" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">合成 token ID</text>
+<path d="M584 1862 L622 1862" stroke="#006A5D" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M610.0 1869.2 L622 1862 L610.0 1854.8" stroke="#006A5D" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="633" y="1810" width="447" height="103" rx="15" fill="#E6F7F1" stroke="#88CFBA" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="856.5" y="1853" font-size="30" font-weight="650" fill="#006A5D" text-anchor="middle" letter-spacing="0">KVCacheManager</text>
+<text x="856.5" y="1894" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">allocate_slots 分配块</text>
+<path d="M1090 1862 L1128 1862" stroke="#006A5D" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1116.0 1869.2 L1128 1862 L1116.0 1854.8" stroke="#006A5D" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1139" y="1810" width="458" height="103" rx="15" fill="#EBF4FF" stroke="#A7C7F4" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1368.0" y="1853" font-size="30" font-weight="650" fill="#1353AE" text-anchor="middle" letter-spacing="0">SchedulerOutput</text>
+<text x="1368.0" y="1894" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">填入块表和调度量</text>
+<path d="M1607 1862 L1645 1862" stroke="#006A5D" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1633.0 1869.2 L1645 1862 L1633.0 1854.8" stroke="#006A5D" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1656" y="1810" width="540" height="103" rx="15" fill="#E6F7F1" stroke="#88CFBA" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1926.0" y="1853" font-size="30" font-weight="650" fill="#006A5D" text-anchor="middle" letter-spacing="0">NPUModelRunner</text>
+<text x="1926.0" y="1894" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">execute_model(step)</text>
+<path d="M2206 1862 L2244 1862" stroke="#006A5D" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2232.0 1869.2 L2244 1862 L2232.0 1854.8" stroke="#006A5D" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="2255" y="1810" width="403" height="103" rx="15" fill="#E6F7F1" stroke="#88CFBA" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="2456.5" y="1853" font-size="30" font-weight="650" fill="#006A5D" text-anchor="middle" letter-spacing="0">MetadataBuilder</text>
+<text x="2456.5" y="1894" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">生成注意力元数据</text>
+<path d="M2668 1862 L2706 1862" stroke="#006A5D" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2694.0 1869.2 L2706 1862 L2694.0 1854.8" stroke="#006A5D" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="2717" y="1810" width="374" height="103" rx="15" fill="#E6F7F1" stroke="#88CFBA" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="2904.0" y="1853" font-size="30" font-weight="650" fill="#006A5D" text-anchor="middle" letter-spacing="0">Forward</text>
+<text x="2904.0" y="1894" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">执行当前 PP 段</text>
+<text x="207" y="1963" font-size="27" font-weight="650" fill="#102744" text-anchor="start" letter-spacing="0">MoE 路径示例</text>
+<rect x="420" y="1929" width="247" height="46" rx="6" fill="#E6F7F1" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="543.5" y="1962" font-size="26" font-weight="600" fill="#006A5D" text-anchor="middle" letter-spacing="0">Attention</text>
+<path d="M675 1953 L710 1953" stroke="#426080" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M699.0 1959.6 L710 1953 L699.0 1946.4" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="719" y="1929" width="278" height="46" rx="6" fill="#E6F7F1" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="858.0" y="1962" font-size="26" font-weight="600" fill="#006A5D" text-anchor="middle" letter-spacing="0">Router / TopK</text>
+<path d="M1005 1953 L1040 1953" stroke="#426080" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1029.0 1959.6 L1040 1953 L1029.0 1946.4" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1049" y="1929" width="303" height="46" rx="6" fill="#FFF4D9" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="1200.5" y="1962" font-size="26" font-weight="600" fill="#965009" text-anchor="middle" letter-spacing="0">Dispatch  [sim]</text>
+<path d="M1360 1953 L1395 1953" stroke="#426080" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1384.0 1959.6 L1395 1953 L1384.0 1946.4" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1404" y="1929" width="308" height="46" rx="6" fill="#E6F7F1" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="1558.0" y="1962" font-size="26" font-weight="600" fill="#006A5D" text-anchor="middle" letter-spacing="0">本地专家 GMM</text>
+<path d="M1720 1953 L1755 1953" stroke="#426080" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1744.0 1959.6 L1755 1953 L1744.0 1946.4" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1764" y="1929" width="294" height="46" rx="6" fill="#FFF4D9" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="1911.0" y="1962" font-size="26" font-weight="600" fill="#965009" text-anchor="middle" letter-spacing="0">Combine  [sim]</text>
+<path d="M2066 1953 L2101 1953" stroke="#426080" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2090.0 1959.6 L2101 1953 L2090.0 1946.4" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="2110" y="1929" width="217" height="46" rx="6" fill="#E6F7F1" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="2218.5" y="1962" font-size="26" font-weight="600" fill="#006A5D" text-anchor="middle" letter-spacing="0">合并输出</text>
+<text x="3090" y="1963" font-size="26" font-weight="600" fill="#006A5D" text-anchor="end" letter-spacing="0">可选原生强制均衡  enable_force_eplb</text>
+</g>
+<g id="stage-4"><title>同一次插桩前向中的四路采集</title>
+<rect x="140" y="2059" width="3020" height="610" rx="22" fill="#FFFFFF" stroke="#CBD9E7" stroke-width="2.4" stroke-dasharray="none"/>
+<rect x="140" y="2079" width="9" height="47" rx="4" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<circle cx="80" cy="2102" r="41" fill="#1353AE"/>
+<text x="80" y="2114" font-size="34" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">04</text>
+<path d="M80 2159 L80 2687" stroke="#90A9C4" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M69.8 2670.0 L80 2687 L90.2 2670.0" stroke="#90A9C4" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="181" y="2117" font-size="43" font-weight="700" fill="#102744" text-anchor="start" letter-spacing="0">同一次插桩前向中的四路采集</text>
+<text x="3118" y="2114" font-size="25" font-weight="500" fill="#425B74" text-anchor="end" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">recording/{dispatch,native_call,triton_graph,triton_ir,relocation,controls}.py</text>
+<path d="M180 2144 L3120 2144" stroke="#D8E4EE" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1650" y="2187" font-size="32" font-weight="650" fill="#102744" text-anchor="middle" letter-spacing="0">Module Hook、TorchDispatchMode 与 Triton 标记共用一次 Forward 的 Profiler 事件</text>
+<path d="M1650 2198 L1650 2212" stroke="#1353AE" stroke-width="3.5" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M523 2212 L2777 2212" stroke="#1353AE" stroke-width="3.5" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1650" cy="2212" r="5" fill="#1353AE"/>
+<path d="M523 2212 L523 2232" stroke="#1353AE" stroke-width="3.5" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M515.8 2220.0 L523 2232 L530.2 2220.0" stroke="#1353AE" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1275 2212 L1275 2232" stroke="#1353AE" stroke-width="3.5" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1267.8 2220.0 L1275 2232 L1282.2 2220.0" stroke="#1353AE" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2025 2212 L2025 2232" stroke="#1353AE" stroke-width="3.5" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2017.8 2220.0 L2025 2232 L2032.2 2220.0" stroke="#1353AE" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2777 2212 L2777 2232" stroke="#1353AE" stroke-width="3.5" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2769.8 2220.0 L2777 2232 L2784.2 2220.0" stroke="#1353AE" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="180" y="2241" width="687" height="302" rx="15" fill="#EBF4FF" stroke="#A7C7F4" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="204" y="2288" font-size="34" font-weight="650" fill="#1353AE" text-anchor="start" letter-spacing="0">模块与执行范围</text>
+<circle cx="211" cy="2320" r="4.1" fill="#1353AE"/>
+<text x="230" y="2330" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">按层数与模块结构查找重复层栈</text>
+<circle cx="211" cy="2355" r="4.1" fill="#1353AE"/>
+<text x="230" y="2365" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">用类型与父级路径判定模块角色</text>
+<circle cx="211" cy="2390" r="4.1" fill="#1353AE"/>
+<text x="230" y="2400" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">MTLayer / MTModule 标记起止范围</text>
+<circle cx="211" cy="2425" r="4.1" fill="#1353AE"/>
+<text x="230" y="2435" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">保留层号、模块路径和 Python 调用栈</text>
+<circle cx="211" cy="2460" r="4.1" fill="#1353AE"/>
+<text x="230" y="2470" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">复合算子调用注册的 eager 实现</text>
+<circle cx="211" cy="2495" r="4.1" fill="#1353AE"/>
+<text x="230" y="2505" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">继续追踪其内层 dispatcher 调用</text>
+<rect x="735" y="2261" width="65" height="6" rx="3" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="747" y="2270" width="53" height="6" rx="3" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="759" y="2279" width="41" height="6" rx="3" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="931" y="2241" width="687" height="302" rx="15" fill="#EBF4FF" stroke="#A7C7F4" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="955" y="2288" font-size="34" font-weight="650" fill="#1353AE" text-anchor="start" letter-spacing="0">PyTorch 算子调用</text>
+<circle cx="962" cy="2320" r="4.1" fill="#1353AE"/>
+<text x="981" y="2330" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">DispatchRecorder 分配调用 ID</text>
+<circle cx="962" cy="2355" r="4.1" fill="#1353AE"/>
+<text x="981" y="2365" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">记录 Schema、args、kwargs、返回树</text>
+<circle cx="962" cy="2390" r="4.1" fill="#1353AE"/>
+<text x="981" y="2400" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">保留 Shape、dtype、stride、offset</text>
+<circle cx="962" cy="2425" r="4.1" fill="#1353AE"/>
+<text x="981" y="2435" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">用 storage_id 区分别名与共享视图</text>
+<circle cx="962" cy="2460" r="4.1" fill="#1353AE"/>
+<text x="981" y="2470" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">由 producer 与 last_write 推导依赖</text>
+<circle cx="962" cy="2495" r="4.1" fill="#1353AE"/>
+<text x="981" y="2505" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">用 Schema 可写参数识别原地更新</text>
+<path d="M1502 2275 L1526 2258" stroke="#1353AE" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1528" cy="2258" r="7" fill="#1353AE"/>
+<path d="M1502 2275 L1526 2292" stroke="#1353AE" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1528" cy="2292" r="7" fill="#1353AE"/>
+<circle cx="1496" cy="2275" r="8" fill="#1353AE"/>
+<rect x="1682" y="2241" width="687" height="302" rx="15" fill="#F3F0FF" stroke="#C6BAEB" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1706" y="2288" font-size="34" font-weight="650" fill="#6244A6" text-anchor="start" letter-spacing="0">Triton 与原生入口</text>
+<circle cx="1713" cy="2320" r="4.1" fill="#6244A6"/>
+<text x="1732" y="2330" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">记录启动参数、grid、编译常量与栈</text>
+<circle cx="1713" cy="2355" r="4.1" fill="#6244A6"/>
+<text x="1732" y="2365" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">从 TTIR 提取 load、store、atomic</text>
+<circle cx="1713" cy="2390" r="4.1" fill="#6244A6"/>
+<text x="1732" y="2400" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">沿指针来源识别读、写及原地读写</text>
+<circle cx="1713" cy="2425" r="4.1" fill="#6244A6"/>
+<text x="1732" y="2435" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">追踪分配区间、地址表与相对偏移</text>
+<circle cx="1713" cy="2460" r="4.1" fill="#6244A6"/>
+<text x="1732" y="2470" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">记录重定位目标和编译特化摘要</text>
+<circle cx="1713" cy="2495" r="4.1" fill="#6244A6"/>
+<text x="1732" y="2505" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">采集原生入口参数及返回，标记未知写入</text>
+<text x="2336" y="2287" font-size="31" font-weight="700" fill="#6244A6" text-anchor="end" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">{ }</text>
+<rect x="2433" y="2241" width="687" height="302" rx="15" fill="#E6F7F1" stroke="#88CFBA" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="2457" y="2288" font-size="34" font-weight="650" fill="#006A5D" text-anchor="start" letter-spacing="0">Ascend Profiler</text>
+<circle cx="2464" cy="2320" r="4.1" fill="#006A5D"/>
+<text x="2483" y="2330" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">记录 Host 范围与设备侧执行事件</text>
+<circle cx="2464" cy="2355" r="4.1" fill="#006A5D"/>
+<text x="2483" y="2365" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">async_npu / HostToDevice 流标记</text>
+<circle cx="2464" cy="2390" r="4.1" fill="#006A5D"/>
+<text x="2483" y="2400" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">trace.json 保留事件和时间区间</text>
+<circle cx="2464" cy="2425" r="4.1" fill="#006A5D"/>
+<text x="2483" y="2435" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">kernel_details.csv 提供任务明细</text>
+<circle cx="2464" cy="2460" r="4.1" fill="#006A5D"/>
+<text x="2483" y="2470" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">物理 Stream、Task ID、名称与核类型</text>
+<circle cx="2464" cy="2495" r="4.1" fill="#006A5D"/>
+<text x="2483" y="2505" font-size="26.8" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">设备实际报告的输入输出 Shape 与格式</text>
+<rect x="2982" y="2280" width="7" height="12" rx="2" fill="#006A5D" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="2996" y="2266" width="7" height="26" rx="2" fill="#006A5D" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="3010" y="2287" width="7" height="5" rx="2" fill="#006A5D" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="3024" y="2274" width="7" height="18" rx="2" fill="#006A5D" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="3038" y="2262" width="7" height="30" rx="2" fill="#006A5D" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="3052" y="2278" width="7" height="14" rx="2" fill="#006A5D" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="180" y="2564" width="2940" height="76" rx="12" fill="#F0F5FC" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="200" y="2581" width="303" height="43" rx="8" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="351.5" y="2611" font-size="26" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">可选控制张量</text>
+<text x="534" y="2612" font-size="27" font-weight="450" fill="#203953" text-anchor="start" letter-spacing="0">标准 run 不保存完整张量。使用 native 的 --capture-controls 可按预算记录整型与布尔输入。这些数据可能包含 token ID，只应在可信环境中使用。</text>
+</g>
+<g id="stage-5"><title>从一次算子调用定位到设备 Kernel</title>
+<rect x="140" y="2701" width="3020" height="608" rx="22" fill="#FFFFFF" stroke="#CBD9E7" stroke-width="2.4" stroke-dasharray="none"/>
+<rect x="140" y="2721" width="9" height="47" rx="4" fill="#6244A6" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<circle cx="80" cy="2744" r="41" fill="#6244A6"/>
+<text x="80" y="2756" font-size="34" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">05</text>
+<path d="M80 2801 L80 3327" stroke="#90A9C4" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M69.8 3310.0 L80 3327 L90.2 3310.0" stroke="#90A9C4" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="181" y="2759" font-size="43" font-weight="700" fill="#102744" text-anchor="start" letter-spacing="0">从一次算子调用定位到设备 Kernel</text>
+<text x="3118" y="2756" font-size="25" font-weight="500" fill="#425B74" text-anchor="end" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">graph/{correlation,execution,profiler}.py   /   device_graph.py</text>
+<path d="M180 2786 L3120 2786" stroke="#D8E4EE" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="180" y="2815" width="673" height="148" rx="15" fill="#F3F0FF" stroke="#C6BAEB" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="516.5" y="2861" font-size="31" font-weight="650" fill="#6244A6" text-anchor="middle" letter-spacing="0">主机调用标记</text>
+<text x="516.5" y="2906" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">校验 MT / ID / 算子名</text>
+<text x="516.5" y="2943" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">按执行范围定位启动事件</text>
+<path d="M863 2888 L905 2888" stroke="#6244A6" stroke-width="3.6" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M891.0 2896.4 L905 2888 L891.0 2879.6" stroke="#6244A6" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="916" y="2815" width="651" height="148" rx="15" fill="#F3F0FF" stroke="#C6BAEB" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1241.5" y="2861" font-size="31" font-weight="650" fill="#6244A6" text-anchor="middle" letter-spacing="0">关联异步下发</text>
+<text x="1241.5" y="2906" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">借助 Flow ID 与 connection_id</text>
+<text x="1241.5" y="2943" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">同一组只传播唯一来源</text>
+<path d="M1577 2888 L1619 2888" stroke="#6244A6" stroke-width="3.6" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1605.0 2896.4 L1619 2888 L1605.0 2879.6" stroke="#6244A6" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1630" y="2815" width="718" height="148" rx="15" fill="#F3F0FF" stroke="#C6BAEB" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1989.0" y="2861" font-size="31" font-weight="650" fill="#6244A6" text-anchor="middle" letter-spacing="0">对齐 CANN 明细</text>
+<text x="1989.0" y="2906" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">物理流 + 任务 ID + 起点 + 名称</text>
+<text x="1989.0" y="2943" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">排除 MTControl 采集自身的任务</text>
+<path d="M2358 2888 L2400 2888" stroke="#6244A6" stroke-width="3.6" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2386.0 2896.4 L2400 2888 L2386.0 2879.6" stroke="#6244A6" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="2411" y="2815" width="709" height="148" rx="15" fill="#F3F0FF" stroke="#C6BAEB" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="2765.5" y="2861" font-size="31" font-weight="650" fill="#6244A6" text-anchor="middle" letter-spacing="0">确认 operator_id</text>
+<text x="2765.5" y="2906" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">优先匹配 Triton、Dispatch、MTEntry</text>
+<text x="2765.5" y="2943" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">仅有模块或复合范围时保留未关联状态</text>
+<rect x="180" y="2992" width="1402" height="283" rx="15" fill="#F1F5FA" stroke="#BDCCDC" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="205" y="3039" font-size="32" font-weight="650" fill="#102744" text-anchor="start" letter-spacing="0">区分调用参数与设备任务的张量信息</text>
+<text x="205" y="3091" font-size="27" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">Operator</text>
+<text x="423" y="3091" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">调用边界记录输入、返回值、张量视图和原地写入</text>
+<text x="205" y="3132" font-size="27" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">Kernel</text>
+<text x="423" y="3132" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">从设备明细读取实际报告的输入输出 Shape 和格式</text>
+<text x="205" y="3173" font-size="27" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">调用关系</text>
+<text x="423" y="3173" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">一次调用可产生零个、一个或多个设备任务</text>
+<text x="205" y="3214" font-size="27" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">缺失字段</text>
+<text x="423" y="3214" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">保留未知值，避免把调用级 Shape 填入每个子任务</text>
+<text x="205" y="3255" font-size="26" font-weight="600" fill="#426080" text-anchor="start" letter-spacing="0">关联依赖明确的标记与流向，时间相邻不能证明两个事件属于同一调用。</text>
+<rect x="1621" y="2992" width="1499" height="283" rx="15" fill="#F3F0FF" stroke="#C6BAEB" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1647" y="3039" font-size="32" font-weight="650" fill="#6244A6" text-anchor="start" letter-spacing="0">示意    Triton 原地读写如何进入依赖图</text>
+<rect x="1647" y="3062" width="407" height="58" rx="10" fill="#FFFFFF" stroke="#BAA9E4" stroke-width="2" stroke-dasharray="none"/>
+<text x="1850.5" y="3101" font-size="27" font-weight="650" fill="#6244A6" text-anchor="middle" letter-spacing="0">tt.load 读取 X</text>
+<rect x="2112" y="3062" width="464" height="58" rx="10" fill="#FFFFFF" stroke="#BAA9E4" stroke-width="2" stroke-dasharray="none"/>
+<text x="2344.0" y="3101" font-size="27" font-weight="650" fill="#6244A6" text-anchor="middle" letter-spacing="0">计算新值 f(X)</text>
+<rect x="2634" y="3062" width="457" height="58" rx="10" fill="#FFFFFF" stroke="#BAA9E4" stroke-width="2" stroke-dasharray="none"/>
+<text x="2862.5" y="3101" font-size="27" font-weight="650" fill="#6244A6" text-anchor="middle" letter-spacing="0">tt.store 写回 X</text>
+<path d="M2063 3091 L2102 3091" stroke="#6244A6" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2090.0 3098.2 L2102 3091 L2090.0 3083.8" stroke="#6244A6" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2585 3091 L2624 3091" stroke="#6244A6" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2612.0 3098.2 L2624 3091 L2612.0 3083.8" stroke="#6244A6" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1648" y="3164" font-size="27" font-weight="650" fill="#6244A6" text-anchor="start" letter-spacing="0">指针来源</text>
+<text x="1850" y="3164" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">沿 TTIR 地址表达式追溯到同一启动参数，判定 X 同时可读、可写</text>
+<text x="1648" y="3206" font-size="27" font-weight="650" fill="#6244A6" text-anchor="start" letter-spacing="0">原地更新</text>
+<text x="1850" y="3206" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">在 call.reads 和 call.writes 中记录相同参数，并更新 last_write</text>
+<text x="1648" y="3250" font-size="26" font-weight="450" fill="#203953" text-anchor="start" letter-spacing="0">后续读取共享存储的操作依赖这次写入。地址来源无法解析时保留缺失原因。</text>
+</g>
+<g id="stage-6"><title>逐流验收与真实并发还原</title>
+<rect x="140" y="3341" width="3020" height="801" rx="22" fill="#FFFFFF" stroke="#CBD9E7" stroke-width="2.4" stroke-dasharray="none"/>
+<rect x="140" y="3361" width="9" height="47" rx="4" fill="#6244A6" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<circle cx="80" cy="3384" r="41" fill="#6244A6"/>
+<text x="80" y="3396" font-size="34" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">06</text>
+<path d="M80 3441 L80 4160" stroke="#90A9C4" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M69.8 4143.0 L80 4160 L90.2 4143.0" stroke="#90A9C4" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="181" y="3399" font-size="43" font-weight="700" fill="#102744" text-anchor="start" letter-spacing="0">逐流验收与真实并发还原</text>
+<text x="3118" y="3396" font-size="25" font-weight="500" fill="#425B74" text-anchor="end" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">pipeline.check_streams   /   fusion.raw_intervals   /   device_graph.pack   /   fusion.verify</text>
+<path d="M180 3426 L3120 3426" stroke="#D8E4EE" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="180" y="3451" width="648" height="76" rx="15" fill="#E6F7F1" stroke="#88CFBA" stroke-width="2.4" stroke-dasharray="none"/>
+<rect x="200" y="3468" width="100" height="43" rx="8" fill="#006A5D" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="250.0" y="3498" font-size="26" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">基线</text>
+<text x="322" y="3500" font-size="28" font-weight="500" fill="#102744" text-anchor="start" letter-spacing="0">物理流内的原始 Kernel 序列</text>
+<rect x="180" y="3545" width="648" height="76" rx="15" fill="#EBF4FF" stroke="#A7C7F4" stroke-width="2.4" stroke-dasharray="none"/>
+<rect x="200" y="3562" width="100" height="43" rx="8" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="250.0" y="3592" font-size="26" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">插桩</text>
+<text x="322" y="3594" font-size="28" font-weight="500" fill="#102744" text-anchor="start" letter-spacing="0">归属到 Operator 的设备序列</text>
+<path d="M839 3489 L869 3489 L869 3536 L910 3536" stroke="#6244A6" stroke-width="3.5" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M897.0 3543.8 L910 3536 L897.0 3528.2" stroke="#6244A6" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M839 3583 H869 V3536" stroke="#6244A6" stroke-width="3.5" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="922" y="3451" width="680" height="170" rx="15" fill="#F3F0FF" stroke="#C6BAEB" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1262.0" y="3497" font-size="32" font-weight="650" fill="#6244A6" text-anchor="middle" letter-spacing="0">按物理流与流内顺序核对</text>
+<text x="1262.0" y="3542" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">比较名称、核类型、OP Type</text>
+<text x="1262.0" y="3583" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">逐项核对已报告的输入输出 Shape</text>
+<path d="M1613 3536 L1660 3536" stroke="#6244A6" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1644.0 3545.6 L1660 3536 L1644.0 3526.4" stroke="#6244A6" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1671" y="3451" width="706" height="170" rx="15" fill="#F3F0FF" stroke="#C6BAEB" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="2024.0" y="3497" font-size="32" font-weight="650" fill="#6244A6" text-anchor="middle" letter-spacing="0">关联基线时间区间</text>
+<text x="2024.0" y="3542" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">CSV 确定任务集合，原始 JSON 提供时长</text>
+<text x="2024.0" y="3583" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">Decimal 保留精度，取 [start, end) 区间</text>
+<path d="M2389 3536 L2436 3536" stroke="#6244A6" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2420.0 3545.6 L2436 3536 L2420.0 3526.4" stroke="#6244A6" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="2448" y="3451" width="672" height="170" rx="15" fill="#F3F0FF" stroke="#C6BAEB" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="2784.0" y="3497" font-size="32" font-weight="650" fill="#6244A6" text-anchor="middle" letter-spacing="0">压缩与回查</text>
+<text x="2784.0" y="3542" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">释放已结束的轨道，优先复用空闲轨</text>
+<text x="2784.0" y="3583" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">校验全部 Kernel 重叠对和并发峰值</text>
+<text x="184" y="3681" font-size="29" font-weight="650" fill="#6244A6" text-anchor="start" letter-spacing="0">默认策略</text>
+<text x="394" y="3681" font-size="29" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">各流匹配后用基线区间生成 Actual。优先将主流放在第一轨，轨数取并发峰值。逐对比较压缩前后的重叠关系，检查新增与遗漏。</text>
+<path d="M180 3706 L3120 3706" stroke="#C4D5E5" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="184" y="3751" font-size="28" font-weight="650" fill="#B2423A" text-anchor="start" letter-spacing="0">--verify</text>
+<text x="519" y="3751" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">流内差异或未关联 Kernel 触发验收失败。逐流签名不一致时，不用基线时间替换插桩时间。</text>
+<text x="184" y="3799" font-size="28" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">--capture-timing</text>
+<text x="519" y="3799" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">显式改用插桩轮的时间关系，仍保留逐流检查摘要。单次 native 入口使用本轮采集结果。</text>
+<rect x="180" y="3830" width="2940" height="280" rx="16" fill="#F3F6FC" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="205" y="3875" font-size="30" font-weight="650" fill="#102744" text-anchor="start" letter-spacing="0">合成示例    六个算子在三条流上的执行区间与压缩结果</text>
+<text x="3090" y="3874" font-size="25" font-weight="500" fill="#425B74" text-anchor="end" letter-spacing="0">model-trace demo    /    区间仅用于说明并发关系，不代表设备实测值</text>
+<text x="205" y="3922" font-size="27" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">压缩前    按示例给定的相对时长绘制</text>
+<text x="1793" y="3922" font-size="27" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">压缩后    同时执行的算子各占一轨</text>
+<text x="205" y="3962" font-size="25" font-weight="500" fill="#425B74" text-anchor="start" letter-spacing="0">Stream 0</text>
+<text x="1793" y="3962" font-size="25" font-weight="500" fill="#425B74" text-anchor="start" letter-spacing="0">轨道 1</text>
+<rect x="384" y="3936" width="1118" height="35" rx="5" fill="#E1E9F5" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="1944" y="3936" width="1146" height="35" rx="5" fill="#E1E9F5" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="205" y="4003" font-size="25" font-weight="500" fill="#425B74" text-anchor="start" letter-spacing="0">Stream 1</text>
+<text x="1793" y="4003" font-size="25" font-weight="500" fill="#425B74" text-anchor="start" letter-spacing="0">轨道 2</text>
+<rect x="384" y="3977" width="1118" height="35" rx="5" fill="#E1E9F5" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="1944" y="3977" width="1146" height="35" rx="5" fill="#E1E9F5" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="205" y="4044" font-size="25" font-weight="500" fill="#425B74" text-anchor="start" letter-spacing="0">Stream 2</text>
+<text x="1793" y="4044" font-size="25" font-weight="500" fill="#425B74" text-anchor="start" letter-spacing="0">轨道 3</text>
+<rect x="384" y="4018" width="1118" height="35" rx="5" fill="#E1E9F5" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="1944" y="4018" width="1146" height="35" rx="5" fill="#E1E9F5" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="386.0" y="3936" width="182.33333333333334" height="35" rx="5" fill="#426080" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="477.1666666666667" y="3962" font-size="24" font-weight="650" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">Abs</text>
+<rect x="1946.0" y="3936" width="282.5" height="35" rx="5" fill="#426080" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="2087.25" y="3962" font-size="24" font-weight="650" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">Abs</text>
+<rect x="572.3333333333334" y="3936" width="555.0" height="35" rx="5" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="849.8333333333334" y="3962" font-size="24" font-weight="650" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">Sin</text>
+<rect x="2232.5" y="3936" width="282.5" height="35" rx="5" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="2373.75" y="3962" font-size="24" font-weight="650" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">Sin</text>
+<rect x="572.3333333333334" y="3977" width="368.6666666666667" height="35" rx="5" fill="#7850AA" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="756.6666666666667" y="4003" font-size="24" font-weight="650" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">Cos</text>
+<rect x="2232.5" y="3977" width="282.5" height="35" rx="5" fill="#7850AA" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="2373.75" y="4003" font-size="24" font-weight="650" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">Cos</text>
+<rect x="758.6666666666667" y="4018" width="182.33333333333334" height="35" rx="5" fill="#006A5D" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="849.8333333333334" y="4044" font-size="24" font-weight="650" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">Neg</text>
+<rect x="2232.5" y="4018" width="282.5" height="35" rx="5" fill="#006A5D" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="2373.75" y="4044" font-size="24" font-weight="650" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">Neg</text>
+<rect x="1131.3333333333335" y="3936" width="182.33333333333334" height="35" rx="5" fill="#A25D0C" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="1222.5000000000002" y="3962" font-size="24" font-weight="650" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">Add</text>
+<rect x="2519.0" y="3936" width="282.5" height="35" rx="5" fill="#A25D0C" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="2660.25" y="3962" font-size="24" font-weight="650" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">Add</text>
+<rect x="1317.6666666666665" y="3936" width="182.33333333333334" height="35" rx="5" fill="#196788" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="1408.8333333333333" y="3962" font-size="24" font-weight="650" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">Mul</text>
+<rect x="2805.5" y="3936" width="282.5" height="35" rx="5" fill="#196788" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="2946.75" y="3962" font-size="24" font-weight="650" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">Mul</text>
+<path d="M1555 3990 L1733 3990" stroke="#6244A6" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1716.0 4000.2 L1733 3990 L1716.0 3979.8" stroke="#6244A6" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1644" y="3962" font-size="25" font-weight="650" fill="#6244A6" text-anchor="middle" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">pack()</text>
+<text x="205" y="4092" font-size="27" font-weight="450" fill="#203953" text-anchor="start" letter-spacing="0">Sin、Cos 和 Neg 两两重叠，峰值为 3。压缩后这三对重叠都保留，起点和宽度仅用于展示。</text>
+</g>
+</g><g transform="translate(0 377)">
+<g id="stage-7"><title>从执行图到 Trace View</title>
+<rect x="140" y="3876" width="3020" height="909" rx="22" fill="#FFFFFF" stroke="#CBD9E7" stroke-width="2.4" stroke-dasharray="none"/>
+<rect x="140" y="3896" width="9" height="47" rx="4" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<circle cx="80" cy="3919" r="41" fill="#1353AE"/>
+<text x="80" y="3931" font-size="34" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">07</text>
+<path d="M80 3976 L80 4803" stroke="#90A9C4" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M69.8 4786.0 L80 4803 L90.2 4786.0" stroke="#90A9C4" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="181" y="3934" font-size="43" font-weight="700" fill="#102744" text-anchor="start" letter-spacing="0">从执行图到 Trace View</text>
+<text x="3118" y="3931" font-size="25" font-weight="500" fill="#425B74" text-anchor="end" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">graph/execution.py   /   view/{chrome,lanes,compare,dataflow,ideal}.py</text>
+<path d="M180 3961 L3120 3961" stroke="#D8E4EE" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="181" y="4009" font-size="29" font-weight="450" fill="#203953" text-anchor="start" letter-spacing="0">用 trace_view.json 浏览执行顺序和依赖，用 execution_graph.json 回查参数、张量和设备任务。两者通过调用 ID 与设备节点 ID 关联。</text>
+<path d="M1650 4021 L1650 4033" stroke="#1353AE" stroke-width="3.5" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1020 4033 L2515 4033" stroke="#1353AE" stroke-width="3.5" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="1650" cy="4033" r="5" fill="#1353AE"/>
+<path d="M1020 4033 L1020 4053" stroke="#1353AE" stroke-width="3.5" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1012.8 4041.0 L1020 4053 L1027.2 4041.0" stroke="#1353AE" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2515 4033 L2515 4053" stroke="#1353AE" stroke-width="3.5" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2507.8 4041.0 L2515 4053 L2522.2 4041.0" stroke="#1353AE" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="180" y="4063" width="1680" height="686" rx="14" fill="#F4F9FF" stroke="#AAC7F0" stroke-width="2.5" stroke-dasharray="none"/>
+<rect x="1897" y="4063" width="1223" height="686" rx="14" fill="#F6F5FE" stroke="#C4B9E8" stroke-width="2.5" stroke-dasharray="none"/>
+<path d="M210 4084h33l16 16v48h-49z M243 4084v16h16 M220 4114h28 M220 4126h22" stroke="#1353AE" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="279" y="4132" font-size="43" font-weight="700" fill="#1353AE" text-anchor="start" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">trace_view.json</text>
+<text x="1830" y="4130" font-size="29" font-weight="500" fill="#425B74" text-anchor="end" letter-spacing="0">Chrome Tracing  /  MindStudio Insight</text>
+<text x="210" y="4190" font-size="29" font-weight="650" fill="#1353AE" text-anchor="start" letter-spacing="0">Actual   ·   每轨显示模块、Operator 和 Kernel。下图以合成示例展示对应关系</text>
+<text x="210" y="4230" font-size="24" font-weight="600" fill="#426080" text-anchor="start" letter-spacing="0">Operator 1</text>
+<rect x="442" y="4206" width="1376" height="30" rx="5" fill="#DFEAF7" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="210" y="4264" font-size="24" font-weight="600" fill="#426080" text-anchor="start" letter-spacing="0">Kernel 1</text>
+<rect x="442" y="4240" width="1376" height="30" rx="5" fill="#DFEAF7" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="210" y="4298" font-size="24" font-weight="600" fill="#426080" text-anchor="start" letter-spacing="0">Operator 2</text>
+<rect x="442" y="4274" width="1376" height="30" rx="5" fill="#DFEAF7" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="210" y="4332" font-size="24" font-weight="600" fill="#426080" text-anchor="start" letter-spacing="0">Kernel 2</text>
+<rect x="442" y="4308" width="1376" height="30" rx="5" fill="#DFEAF7" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="210" y="4366" font-size="24" font-weight="600" fill="#426080" text-anchor="start" letter-spacing="0">Operator 3</text>
+<rect x="442" y="4342" width="1376" height="30" rx="5" fill="#DFEAF7" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="210" y="4400" font-size="24" font-weight="600" fill="#426080" text-anchor="start" letter-spacing="0">Kernel 3</text>
+<rect x="442" y="4376" width="1376" height="30" rx="5" fill="#DFEAF7" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<rect x="444" y="4206" width="340" height="30" rx="5" fill="#426080" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="614" y="4229" font-size="23.5" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">op0   ·   aten.abs</text>
+<rect x="444" y="4240" width="340" height="30" rx="5" fill="#426080" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="614" y="4263" font-size="23.5" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">k0   ·   Abs</text>
+<rect x="788" y="4206" width="340" height="30" rx="5" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="958" y="4229" font-size="23.5" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">op1   ·   aten.sin</text>
+<rect x="788" y="4240" width="340" height="30" rx="5" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="958" y="4263" font-size="23.5" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">k1   ·   Sin</text>
+<rect x="788" y="4274" width="340" height="30" rx="5" fill="#7850AA" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="958" y="4297" font-size="23.5" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">op2   ·   aten.cos</text>
+<rect x="788" y="4308" width="340" height="30" rx="5" fill="#7850AA" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="958" y="4331" font-size="23.5" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">k2   ·   Cos</text>
+<rect x="788" y="4342" width="340" height="30" rx="5" fill="#006A5D" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="958" y="4365" font-size="23.5" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">op3   ·   aten.neg</text>
+<rect x="788" y="4376" width="340" height="30" rx="5" fill="#006A5D" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="958" y="4399" font-size="23.5" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">k3   ·   Neg</text>
+<rect x="1132" y="4206" width="340" height="30" rx="5" fill="#A25D0C" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="1302" y="4229" font-size="23.5" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">op4   ·   aten.add</text>
+<rect x="1132" y="4240" width="340" height="30" rx="5" fill="#A25D0C" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="1302" y="4263" font-size="23.5" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">k4   ·   Add</text>
+<rect x="1476" y="4206" width="340" height="30" rx="5" fill="#196788" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="1646" y="4229" font-size="23.5" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">op5   ·   aten.mul</text>
+<rect x="1476" y="4240" width="340" height="30" rx="5" fill="#196788" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="1646" y="4263" font-size="23.5" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">k5   ·   Mul</text>
+<text x="210" y="4455" font-size="29" font-weight="650" fill="#1353AE" text-anchor="start" letter-spacing="0">Ideal   ·   将可见算子按张量依赖拓扑排序，优先延续最长分支</text>
+<rect x="212" y="4475" width="304" height="39" rx="6" fill="#426080" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="364" y="4503" font-size="25" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">op0   ·   aten.abs</text>
+<rect x="644" y="4475" width="304" height="39" rx="6" fill="#1353AE" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="796" y="4503" font-size="25" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">op1   ·   aten.sin</text>
+<rect x="644" y="4523" width="304" height="39" rx="6" fill="#7850AA" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="796" y="4551" font-size="25" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">op2   ·   aten.cos</text>
+<rect x="644" y="4571" width="304" height="39" rx="6" fill="#006A5D" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="796" y="4599" font-size="25" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">op3   ·   aten.neg</text>
+<rect x="1076" y="4475" width="304" height="39" rx="6" fill="#A25D0C" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="1228" y="4503" font-size="25" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">op4   ·   aten.add</text>
+<rect x="1508" y="4475" width="304" height="39" rx="6" fill="#196788" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="1660" y="4503" font-size="25" font-weight="600" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">op5   ·   aten.mul</text>
+<path d="M525 4495 L580 4495 L580 4495 L631 4495" stroke="#426080" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M620.0 4501.6 L631 4495 L620.0 4488.4" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M525 4495 L580 4495 L580 4543 L631 4543" stroke="#426080" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M620.0 4549.6 L631 4543 L620.0 4536.4" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M525 4495 L580 4495 L580 4591 L631 4591" stroke="#426080" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M620.0 4597.6 L631 4591 L620.0 4584.4" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M958 4495 L1013 4495 L1013 4495 L1062 4495" stroke="#426080" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1051.0 4501.6 L1062 4495 L1051.0 4488.4" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M958 4543 L1013 4543 L1013 4495 L1062 4495" stroke="#426080" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1051.0 4501.6 L1062 4495 L1051.0 4488.4" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1391 4495 L1496 4495" stroke="#426080" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1485.0 4501.6 L1496 4495 L1485.0 4488.4" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M958 4591 L1660 4591 L1660 4524" stroke="#426080" stroke-width="3" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1666.6 4535.0 L1660 4524 L1653.4 4535.0" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="211" y="4640" font-size="24" font-weight="500" fill="#425B74" text-anchor="start" letter-spacing="0">合成示例省略层和模块行，算子名省略重载后缀。Add 等待 Sin、Cos，Mul 等待 Add、Neg。</text>
+<path d="M1925 4084h33l16 16v48h-49z M1958 4084v16h16 M1935 4114h28 M1935 4126h22" stroke="#6244A6" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1993" y="4132" font-size="42" font-weight="700" fill="#6244A6" text-anchor="start" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">execution_graph.json</text>
+<text x="1927" y="4190" font-size="30" font-weight="650" fill="#6244A6" text-anchor="start" letter-spacing="0">Operator 调用与张量依赖</text>
+<text x="1927" y="4232" font-size="26.5" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">runs[].nodes[]</text>
+<text x="2267" y="4232" font-size="26.5" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">模型场景、层号、算子与上下文</text>
+<text x="1927" y="4271" font-size="26.5" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">schema_table</text>
+<text x="2267" y="4271" font-size="26.5" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">参数定义与调用签名</text>
+<text x="1927" y="4310" font-size="26.5" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">call</text>
+<text x="2267" y="4310" font-size="26.5" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">args、kwargs、returns、writes</text>
+<text x="1927" y="4349" font-size="26.5" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">inputs / deps</text>
+<text x="2267" y="4349" font-size="26.5" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">输入、共享存储、权重与上游节点</text>
+<text x="1927" y="4388" font-size="26.5" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">python_stacks</text>
+<text x="2267" y="4388" font-size="26.5" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">按栈 ID 回查 Python 调用位置</text>
+<path d="M1927 4410 L3089 4410" stroke="#CDC8EA" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1927" y="4450" font-size="30" font-weight="650" fill="#6244A6" text-anchor="start" letter-spacing="0">device_graph   ·   计算任务与设备调度</text>
+<text x="1927" y="4490" font-size="26.5" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">nodes[]</text>
+<text x="2267" y="4490" font-size="26.5" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">operator_id、stream、task_id、lane</text>
+<text x="1927" y="4528" font-size="26.5" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">start / duration_us</text>
+<text x="2267" y="4528" font-size="26.5" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">原始起点与设备时长，保留时间来源</text>
+<text x="1927" y="4566" font-size="26.5" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">edges</text>
+<text x="2267" y="4566" font-size="26.5" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">同一物理流的执行顺序 stream_order</text>
+<text x="1927" y="4604" font-size="26.5" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">tensor_edges</text>
+<text x="2267" y="4604" font-size="26.5" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">算子之间的张量依赖，独立于流内顺序</text>
+<path d="M210 4653 L1828 4653" stroke="#BDD3EE" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="210" y="4692" font-size="26" font-weight="450" fill="#203953" text-anchor="start" letter-spacing="0">点击切片查看 Shape、调用栈与 graph_node。可识别的批量维度用 bs 表示。</text>
+<text x="210" y="4730" font-size="26" font-weight="450" fill="#203953" text-anchor="start" letter-spacing="0">同一层内以张量生产者与最近写入者连接依赖，隐藏的中间节点沿依赖边投影。</text>
+<path d="M1927 4630 L3089 4630" stroke="#CDC8EA" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1927" y="4675" font-size="28" font-weight="650" fill="#6244A6" text-anchor="start" letter-spacing="0">节点如何对应</text>
+<text x="1927" y="4720" font-size="26" font-weight="450" fill="#203953" text-anchor="start" letter-spacing="0">合成示例中，op2 对应 k2，沿两侧的 op2 定位同一次 Cos 调用。</text>
+</g>
+</g><g transform="translate(0 500)">
+<g id="stage-8"><title>下游分析与回放验证</title>
+<rect x="140" y="4694" width="3020" height="410" rx="22" fill="#FFFFFF" stroke="#CBD9E7" stroke-width="2.4" stroke-dasharray="none"/>
+<rect x="140" y="4714" width="9" height="47" rx="4" fill="#426080" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<circle cx="80" cy="4737" r="41" fill="#426080"/>
+<text x="80" y="4749" font-size="34" font-weight="700" fill="#FFFFFF" text-anchor="middle" letter-spacing="0">08</text>
+<text x="181" y="4752" font-size="43" font-weight="700" fill="#102744" text-anchor="start" letter-spacing="0">下游分析与回放验证</text>
+<text x="3118" y="4749" font-size="25" font-weight="500" fill="#425B74" text-anchor="end" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">可选的下游工具    /    回放前先确认输入与运行环境可信</text>
+<path d="M180 4779 L3120 4779" stroke="#D8E4EE" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="180" y="4802" width="1680" height="139" rx="15" fill="#F1F5FA" stroke="#BDCCDC" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="205" y="4847" font-size="33" font-weight="650" fill="#102744" text-anchor="start" letter-spacing="0">trace_view.json    →    离线分析</text>
+<text x="205" y="4893" font-size="28" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">读取设备时间与调用元数据，识别优化候选。可附硬件流水线证据和源码定位。</text>
+<text x="205" y="4928" font-size="26" font-weight="450" fill="#425B74" text-anchor="start" letter-spacing="0">候选排序用于指导复测，不能直接累加成整网收益。</text>
+<rect x="1897" y="4802" width="1223" height="139" rx="15" fill="#F1F5FA" stroke="#BDCCDC" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1923" y="4847" font-size="33" font-weight="650" fill="#102744" text-anchor="start" letter-spacing="0">execution_graph.json    →    OP-Model</text>
+<text x="1923" y="4893" font-size="27" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">还原调用与上下文 → case_id 去重 → 按需回放 → 设备核对</text>
+<text x="1923" y="4928" font-size="26" font-weight="450" fill="#425B74" text-anchor="start" letter-spacing="0">区分共享存储与前置上下文。准备任务和回放目标分开计数。</text>
+<text x="181" y="5000" font-size="30" font-weight="650" fill="#102744" text-anchor="start" letter-spacing="0">验收时分别检查</text>
+<text x="181" y="5050" font-size="25" font-weight="500" fill="#426080" text-anchor="start" letter-spacing="0">缺失信息单独报告</text>
+<path d="M631 4968 L631 5075" stroke="#C4D5E5" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="668" y="5002" font-size="29" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">任务归属</text>
+<text x="668" y="5050" font-size="26" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">检查未关联、缺失与额外的计算任务</text>
+<path d="M1466 4968 L1466 5075" stroke="#C4D5E5" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1503" y="5002" font-size="29" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">调用内顺序</text>
+<text x="1503" y="5050" font-size="26" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">按原始调用展开用例，逐项核对 Kernel 名称</text>
+<path d="M2301 4968 L2301 5075" stroke="#C4D5E5" stroke-width="2" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2338" y="5002" font-size="29" font-weight="650" fill="#426080" text-anchor="start" letter-spacing="0">输入输出</text>
+<text x="2338" y="5050" font-size="26" font-weight="400" fill="#203953" text-anchor="start" letter-spacing="0">区分设备报告、指针读写证据与未知字段</text>
+</g>
+<g id="static"><title>CPU 静态分支</title></g>
+<rect x="140" y="5136" width="3020" height="243" rx="18" fill="#F9FBFE" stroke="#BECFE1" stroke-width="2.3" stroke-dasharray="12 10"/>
+<text x="180" y="5187" font-size="36" font-weight="650" fill="#102744" text-anchor="start" letter-spacing="0">独立入口    CPU 静态分析</text>
+<text x="3118" y="5184" font-size="24" font-weight="450" fill="#425B74" text-anchor="end" letter-spacing="0" font-family="Menlo, Consolas, PingFang SC, monospace">auto_trace.py   /   trace.py   /   cpu/{capture,registrations,adaptation}.py   /   operators.py</text>
+<rect x="180" y="5204" width="628" height="102" rx="15" fill="#F1F5FA" stroke="#BDCCDC" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="494.0" y="5247" font-size="29" font-weight="650" fill="#426080" text-anchor="middle" letter-spacing="0">model-trace --model</text>
+<text x="494.0" y="5288" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">本地配置 · vLLM 加载模型类</text>
+<path d="M817 5254 L855 5254" stroke="#426080" stroke-width="3" stroke-dasharray="7 7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M843.0 5261.2 L855 5254 L843.0 5246.8" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="865" y="5204" width="717" height="102" rx="15" fill="#F1F5FA" stroke="#BDCCDC" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1223.5" y="5247" font-size="29" font-weight="650" fill="#426080" text-anchor="middle" letter-spacing="0">FakeTensorMode / Meta</text>
+<text x="1223.5" y="5288" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">优先复用已注册的算子实现</text>
+<path d="M1591 5254 L1629 5254" stroke="#426080" stroke-width="3" stroke-dasharray="7 7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1617.0 5261.2 L1629 5254 L1617.0 5246.8" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1639" y="5204" width="692" height="102" rx="15" fill="#F1F5FA" stroke="#BDCCDC" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="1985.0" y="5247" font-size="29" font-weight="650" fill="#426080" text-anchor="middle" letter-spacing="0">capture_forward → make_fx</text>
+<text x="1985.0" y="5288" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">输入 token ID 与位置 · 生成 FX 图</text>
+<path d="M2340 5254 L2378 5254" stroke="#426080" stroke-width="3" stroke-dasharray="7 7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2366.0 5261.2 L2378 5254 L2366.0 5246.8" stroke="#426080" stroke-width="4" stroke-dasharray="none" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="2388" y="5204" width="732" height="102" rx="15" fill="#F1F5FA" stroke="#BDCCDC" stroke-width="2.4" stroke-dasharray="none"/>
+<text x="2754.0" y="5247" font-size="29" font-weight="650" fill="#426080" text-anchor="middle" letter-spacing="0">静态执行图与算子视图</text>
+<text x="2754.0" y="5288" font-size="27" font-weight="400" fill="#203953" text-anchor="middle" letter-spacing="0">展示 FX 调用、张量规格与依赖</text>
+<text x="180" y="5350" font-size="27" font-weight="450" fill="#425B74" text-anchor="start" letter-spacing="0">缺少 Fake 实现时，仅对受限的简单自定义算子验证元数据后重试。CPU 路径没有真实 KV 分配、Attention Metadata 或 NPU Kernel 计时。</text>
+<rect x="0" y="5412" width="3200" height="148" rx="0" fill="#0B203C" stroke="none" stroke-width="2" stroke-dasharray="none"/>
+<text x="82" y="5468" font-size="31" font-weight="650" fill="#7BDCC9" text-anchor="start" letter-spacing="0">读图边界</text>
+<text x="282" y="5468" font-size="30" font-weight="500" fill="#FFFFFF" text-anchor="start" letter-spacing="0">Actual 与 Ideal 只对齐层边界，横轴宽度不代表耗时。Ideal 假设算子等成本、层外输入就绪且并行资源无限。</text>
+<text x="282" y="5517" font-size="28" font-weight="450" fill="#D3E3F6" text-anchor="start" letter-spacing="0">回放时分别核对目标 Kernel 的名称、调用内顺序与 Shape。单卡占位权重和模拟通信无法验证多卡通信开销、整网时延或输出数值。</text>
+</g></g></svg>

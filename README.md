@@ -2,11 +2,18 @@
 
 ModelTrace 用于分析大模型推理的算子调用、张量 Shape 和数据依赖。输入一条 `vllm serve` 启动命令和一次 Prefill 或 Decode 场景，在单张 Ascend NPU 上执行目标 Rank，生成可在 Chrome 或 MindStudio 中查看的 Trace View。
 
-[快速开始](#快速开始) · [原生采集](#原生采集) · [架构](docs/architecture.md) · [设备验收](docs/acceptance.md) · [单算子回放](docs/control-replay.md) · [贡献指南](CONTRIBUTING.md)
+[快速开始](#快速开始) · [原生采集](#原生采集) · [架构图](#整体实现架构) · [设备验收](docs/acceptance.md) · [单算子回放](docs/control-replay.md) · [贡献指南](CONTRIBUTING.md)
 
 ## 整体实现架构
 
 `model-trace run` 从一次 Prefill 或 Decode 场景生成两组可对照的轨道。原始 Profiling 提供 Kernel 并发关系，插桩采集补充算子语义和张量依赖。
+
+[![ModelTrace 架构与执行流程，涵盖原生前向、算子捕获、Kernel 关联、并发校验与执行图导出](docs/modeltrace-architecture.svg)](docs/modeltrace-architecture.svg)
+
+[放大查看架构图](docs/modeltrace-architecture.svg) · 图中第 6、7 步用 `model-trace demo` 的六个合成算子演示并发与依赖关系。图中区间仅作示意。
+
+<details>
+<summary>查看简版流程图</summary>
 
 ```mermaid
 flowchart TD
@@ -39,6 +46,8 @@ flowchart TD
     class Comm sim
     class Raw,Graph,Device,View output
 ```
+
+</details>
 
 [实现细节](docs/architecture.md) · [示例与模型配置](examples/README.md) · [实验性 CPU 路径](docs/cpu-ascend.md)
 
